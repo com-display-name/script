@@ -3778,8 +3778,14 @@ RegisterCommand("fling", {
 					if BaselineVelocity == nil then
 						BaselineVelocity = Magnitude
 					elseif Magnitude >= BaselineVelocity + 100 then
-						Flung = true
-						break
+						task.wait()
+
+						local ConfirmCharacter = Target.Character
+						local ConfirmRoot = ConfirmCharacter and ConfirmCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if ConfirmRoot and ConfirmRoot.AssemblyLinearVelocity.Magnitude >= BaselineVelocity + 100 then
+							Flung = true
+							break
+						end
 					end
 				end
 
