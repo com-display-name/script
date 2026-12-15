@@ -41,6 +41,7 @@ local CoreGui = cloneref(game:GetService("CoreGui")) :: CoreGui
 local TextChatService = cloneref(game:GetService("TextChatService")) :: TextChatService
 local GuiService = cloneref(game:GetService("GuiService")) :: GuiService
 local ProximityPromptService = cloneref(game:GetService("ProximityPromptService")) :: ProximityPromptService
+local MarketplaceService = cloneref(game:GetService("MarketplaceService")) :: MarketplaceService
 
 local LocalPlayer = Players.LocalPlayer :: Player
 
@@ -108,6 +109,12 @@ local State = {
         ShownConnection = nil :: RBXScriptConnection?,
         HiddenConnection = nil :: RBXScriptConnection?,
         Modified = {} :: { [ProximityPrompt]: number }
+    },
+
+    PlayAnim = {
+        Track = nil :: AnimationTrack?,
+        Animation = nil :: Animation?,
+        Connection = nil :: RBXScriptConnection?
     },
 
     WalkFling = {
@@ -2664,6 +2671,21 @@ local function DestroyAll()
 			State.BindConnection = nil
 		end
 		table.clear(State.Binds)
+	end)
+
+	pcall(function()
+		if State.PlayAnim.Connection then
+			State.PlayAnim.Connection:Disconnect()
+			State.PlayAnim.Connection = nil
+		end
+		if State.PlayAnim.Track then
+			State.PlayAnim.Track:Stop()
+			State.PlayAnim.Track = nil
+		end
+		if State.PlayAnim.Animation then
+			State.PlayAnim.Animation:Destroy()
+			State.PlayAnim.Animation = nil
+		end
 	end)
 
 	pcall(function()
@@ -5800,6 +5822,130 @@ RegisterCommand("bind", {
 		end
 
 		return `Bound {KeyName} to {CommandText}`
+	end,
+})
+
+local function StopPlayAnim()
+	if State.PlayAnim.Connection then
+		State.PlayAnim.Connection:Disconnect()
+		State.PlayAnim.Connection = nil
+	end
+	if State.PlayAnim.Track then
+		State.PlayAnim.Track:Stop()
+		State.PlayAnim.Track = nil
+	end
+	if State.PlayAnim.Animation then
+		State.PlayAnim.Animation:Destroy()
+		State.PlayAnim.Animation = nil
+	end
+end
+
+local function PlayAnimOnCharacter(Character: Model): boolean
+	local Humanoid = Character:WaitForChild("Humanoid", 10) :: Humanoid?
+	if not Humanoid then
+		return false
+	end
+
+	local Animator = Humanoid:WaitForChild("Animator", 10) :: Animator?
+	if not Animator or not State.PlayAnim.Animation then
+		return false
+	end
+
+	if State.PlayAnim.Track then
+		State.PlayAnim.Track:Stop()
+		State.PlayAnim.Track = nil
+	end
+
+	local Ok, Track = pcall(function()
+		return Animator:LoadAnimation(State.PlayAnim.Animation :: Animation)
+	end)
+	if not Ok or not Track then
+		return false
+	end
+
+	State.PlayAnim.Track = Track
+	Track.Priority = Enum.AnimationPriority.Action4
+	Track.Looped = true
+	Track:Play()
+	return true
+end
+
+local function ResolveAnimationId(Id: number): string
+	local Text = tostring(math.floor(Id))
+
+	local OkInfo, Info = pcall(function()
+		return MarketplaceService:GetProductInfo(Id)
+	end)
+	if OkInfo and Info and Info.AssetTypeId == 24 then
+		return Text
+	end
+
+	local OkObjects, Objects = pcall(function()
+		return game:GetObjects(`rbxassetid://{Text}`)
+	end)
+	if OkObjects and Objects and Objects[1] then
+		local AnimationId = Objects[1].AnimationId
+		if AnimationId then
+			local Matched = AnimationId:match("%?id=(%d+)") or AnimationId:match("%d+")
+			if Matched then
+				return Matched
+			end
+		end
+	end
+
+	return Text
+end
+
+RegisterCommand("playanim", {
+	description = "Play an animation",
+	arguments = function()
+		return Centurion.optional(Centurion.args.number("id", "Animation id"))
+	end,
+	callback = function(Ctx, Id)
+		if Id == nil then
+			local WasPlaying = State.PlayAnim.Animation ~= nil
+			StopPlayAnim()
+			if WasPlaying then
+				return "Animation stopped"
+			end
+			return "No animation playing"
+		end
+
+		if Id <= 0 or math.floor(Id) ~= Id then
+			Ctx.error("Please enter a valid animation id.")
+			return
+		end
+
+		if State.PlayAnim.Track then
+			State.PlayAnim.Track:Stop()
+			State.PlayAnim.Track = nil
+		end
+		if State.PlayAnim.Animation then
+			State.PlayAnim.Animation:Destroy()
+			State.PlayAnim.Animation = nil
+		end
+
+		local Animation = Instance.new("Animation")
+		Animation.AnimationId = `rbxassetid://{ResolveAnimationId(Id)}`
+		State.PlayAnim.Animation = Animation
+
+		if not State.PlayAnim.Connection then
+			State.PlayAnim.Connection = LocalPlayer.CharacterAdded:Connect(function(Character)
+				PlayAnimOnCharacter(Character)
+			end)
+		end
+
+		local Character = LocalPlayer.Character
+		if Character then
+			local Played = PlayAnimOnCharacter(Character)
+			if not Played then
+				StopPlayAnim()
+				Ctx.error(`Animation {math.floor(Id)} could not be loaded. Please check the id.`)
+				return
+			end
+		end
+
+		return `Playing animation {math.floor(Id)}`
 	end,
 })
 
