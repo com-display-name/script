@@ -48,8 +48,10 @@ local bool_dict = {
 	["false"] = false,
 	yes = true,
 	ye = true,
+	on = true,
 	no = false,
 	y = true,
+	off = false,
 	n = false,
 }
 
@@ -62,7 +64,7 @@ local bool = register("boolean", {
 		return result.success(bool_val)
 	end,
 	suggestions = function(_value: string, _executor: Player): { string }
-		return { "true", "false" }
+		return { "true", "false", "on", "off" }
 	end,
 })
 

@@ -2564,8 +2564,10 @@ local j={
 ["false"]=false,
 yes=true,
 ye=true,
+on=true,
 no=false,
 y=true,
+off=false,
 n=false,
 }
 
@@ -2578,7 +2580,7 @@ end
 return d.success(l)
 end,
 suggestions=function(k:string,l:Player):{string}
-return{"true","false"}
+return{"true","false","on","off"}
 end,
 })
 

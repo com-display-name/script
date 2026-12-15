@@ -48,7 +48,8 @@ local State = {
     Noclip = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?,
-        Modified = {} :: { [BasePart]: boolean }
+        Modified = {} :: { [BasePart]: boolean },
+        DisabledConnections = {} :: { any }
     },
 
     Follow = {
@@ -493,14 +494,6 @@ local function SaveSettings()
 	pcall(writefile, "Centurion/Settings.json", HttpService:JSONEncode(SettingsData))
 end
 
-local Pi    = math.pi
-local Abs   = math.abs
-local Clamp = math.clamp
-local Exp   = math.exp
-local Rad   = math.rad
-local Sign  = math.sign
-local Sqrt  = math.sqrt
-local Tan   = math.tan
 
 local ContextActionService = cloneref(game:GetService("ContextActionService")) :: ContextActionService
 local Settings = UserSettings()
@@ -515,30 +508,11 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	end
 end)
 
-local FFlagUserExitFreecamBreaksWithShiftlock
-do
-	local Success, Result = pcall(function()
-		return UserSettings():IsUserFeatureEnabled("UserExitFreecamBreaksWithShiftlock")
-	end)
-	FFlagUserExitFreecamBreaksWithShiftlock = Success and Result
-end
 
-local FFlagUserFixFreecamDeltaTimeCalculation
-do
-	local Success, Result = pcall(function()
-		return UserSettings():IsUserFeatureEnabled("UserFixFreecamDeltaTimeCalculation")
-	end)
-	FFlagUserFixFreecamDeltaTimeCalculation = Success and Result
-end
 
 ------------------------------------------------------------------------
 
-local FREECAM_ENABLED_ATTRIBUTE_NAME = "FreecamEnabled"
-local TOGGLE_INPUT_PRIORITY = Enum.ContextActionPriority.Low.Value
-local INPUT_PRIORITY = Enum.ContextActionPriority.High.Value
-local FREECAM_MACRO_KB = {Enum.KeyCode.LeftShift, Enum.KeyCode.P}
 
-local NavGain = 64
 
 ------------------------------------------------------------------------
 
@@ -554,12 +528,12 @@ local Spring = {} do
 	end
 
 	function Spring:Update(Dt, Goal)
-		local F = self.f*2*Pi
+		local F = self.f*2*math.pi
 		local P0 = self.p
 		local V0 = self.v
 
 		local Offset = Goal - P0
-		local Decay = Exp(-F*Dt)
+		local Decay = math.exp(-F*Dt)
 
 		local P1 = Goal + (V0*Dt - Offset*(F*Dt + 1))*Decay
 		local V1 = (F*Dt*(Offset*F - V0) + V0)*Decay
@@ -590,19 +564,17 @@ local FovSpring = Spring.new(4.0, 0)
 
 local Input = {} do
 	local ThumbstickCurve do
-		local K_CURVATURE = 2.0
-		local K_DEADZONE = 0.15
 
 		local function FCurve(X)
-			return (Exp(K_CURVATURE*X) - 1)/(Exp(K_CURVATURE) - 1)
+			return (math.exp(2.0*X) - 1)/(math.exp(2.0) - 1)
 		end
 
 		local function FDeadzone(X)
-			return FCurve((X - K_DEADZONE)/(1 - K_DEADZONE))
+			return FCurve((X - 0.15)/(1 - 0.15))
 		end
 
 		function ThumbstickCurve(X)
-			return Sign(X)*Clamp(FDeadzone(Abs(X)), 0, 1)
+			return math.sign(X)*math.clamp(FDeadzone(math.abs(X)), 0, 1)
 		end
 	end
 
@@ -641,58 +613,47 @@ local Input = {} do
 		MouseWheel = 0,
 	}
 
-	local DEFAULT_FPS        = 60
-	local NAV_GAMEPAD_SPEED  = Vector3.new(1, 1, 1)
-	local NAV_KEYBOARD_SPEED = Vector3.new(1, 1, 1)
-	local PAN_MOUSE_SPEED    = Vector2.new(1, 1)*(Pi/64)
-	local PAN_MOUSE_SPEED_DT = PAN_MOUSE_SPEED/DEFAULT_FPS
-	local PAN_GAMEPAD_SPEED  = Vector2.new(1, 1)*(Pi/8)
-	local FOV_WHEEL_SPEED    = 1.0
-	local FOV_WHEEL_SPEED_DT = FOV_WHEEL_SPEED/DEFAULT_FPS
-	local FOV_GAMEPAD_SPEED  = 0.25
-	local NAV_ADJ_SPEED      = 0.75
-	local NAV_SHIFT_MUL      = 0.25
 
 	local NavSpeed = 1
 
 	function Input.Vel(Dt)
-		NavSpeed = Clamp(NavSpeed + Dt*(Keyboard.Up - Keyboard.Down)*NAV_ADJ_SPEED, 0.01, 4)
+		NavSpeed = math.clamp(NavSpeed + Dt*(Keyboard.Up - Keyboard.Down)*0.75, 0.01, 4)
 
 		local KGamepad = Vector3.new(
 			ThumbstickCurve(Gamepad.Thumbstick1.X),
 			ThumbstickCurve(Gamepad.ButtonR2) - ThumbstickCurve(Gamepad.ButtonL2),
 			ThumbstickCurve(-Gamepad.Thumbstick1.Y)
-		)*NAV_GAMEPAD_SPEED
+		)*Vector3.new(1, 1, 1)
 
 		local KKeyboard = Vector3.new(
 			Keyboard.D - Keyboard.A + Keyboard.K - Keyboard.H,
 			Keyboard.E - Keyboard.Q + Keyboard.I - Keyboard.Y,
 			Keyboard.S - Keyboard.W + Keyboard.J - Keyboard.U
-		)*NAV_KEYBOARD_SPEED
+		)*Vector3.new(1, 1, 1)
 
 		local Shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 
-		return (KGamepad + KKeyboard)*(NavSpeed*(Shift and NAV_SHIFT_MUL or 1))
+		return (KGamepad + KKeyboard)*(NavSpeed*(Shift and 0.25 or 1))
 	end
 
 	function Input.Pan(Dt)
 		local KGamepad = Vector2.new(
 			ThumbstickCurve(Gamepad.Thumbstick2.Y),
 			ThumbstickCurve(-Gamepad.Thumbstick2.X)
-		)*PAN_GAMEPAD_SPEED
-		local KMouse = Mouse.Delta*PAN_MOUSE_SPEED
+		)*(Vector2.new(1, 1)*(math.pi/8))
+		local KMouse = Mouse.Delta*(Vector2.new(1, 1)*(math.pi/64))
 		if Dt > 0 then
-			KMouse = (Mouse.Delta/Dt)*PAN_MOUSE_SPEED_DT
+			KMouse = (Mouse.Delta/Dt)*((Vector2.new(1, 1)*(math.pi/64))/60)
 		end
 		Mouse.Delta = Vector2.new()
 		return KGamepad + KMouse
 	end
 
 	function Input.Fov(Dt)
-		local KGamepad = (Gamepad.ButtonX - Gamepad.ButtonY)*FOV_GAMEPAD_SPEED
-		local KMouse = Mouse.MouseWheel*FOV_WHEEL_SPEED
+		local KGamepad = (Gamepad.ButtonX - Gamepad.ButtonY)*0.25
+		local KMouse = Mouse.MouseWheel*1.0
 		if Dt > 0 then
-			KMouse = (Mouse.MouseWheel/Dt)*FOV_WHEEL_SPEED_DT
+			KMouse = (Mouse.MouseWheel/Dt)*(1.0/60)
 		end
 		Mouse.MouseWheel = 0
 		return KGamepad + KMouse
@@ -737,7 +698,7 @@ local Input = {} do
 		end
 
 		function Input.StartCapture()
-			ContextActionService:BindActionAtPriority("FreecamKeyboard", Keypress, false, INPUT_PRIORITY,
+			ContextActionService:BindActionAtPriority("FreecamKeyboard", Keypress, false, Enum.ContextActionPriority.High.Value,
 				Enum.KeyCode.W, Enum.KeyCode.U,
 				Enum.KeyCode.A, Enum.KeyCode.H,
 				Enum.KeyCode.S, Enum.KeyCode.J,
@@ -746,11 +707,11 @@ local Input = {} do
 				Enum.KeyCode.Q, Enum.KeyCode.Y,
 				Enum.KeyCode.Up, Enum.KeyCode.Down
 			)
-			ContextActionService:BindActionAtPriority("FreecamMousePan",          MousePan,   false, INPUT_PRIORITY, Enum.UserInputType.MouseMovement)
-			ContextActionService:BindActionAtPriority("FreecamMouseWheel",        MouseWheel, false, INPUT_PRIORITY, Enum.UserInputType.MouseWheel)
-			ContextActionService:BindActionAtPriority("FreecamGamepadButton",     GpButton,   false, INPUT_PRIORITY, Enum.KeyCode.ButtonX, Enum.KeyCode.ButtonY)
-			ContextActionService:BindActionAtPriority("FreecamGamepadTrigger",    Trigger,    false, INPUT_PRIORITY, Enum.KeyCode.ButtonR2, Enum.KeyCode.ButtonL2)
-			ContextActionService:BindActionAtPriority("FreecamGamepadThumbstick", Thumb,      false, INPUT_PRIORITY, Enum.KeyCode.Thumbstick1, Enum.KeyCode.Thumbstick2)
+			ContextActionService:BindActionAtPriority("FreecamMousePan",          MousePan,   false, Enum.ContextActionPriority.High.Value, Enum.UserInputType.MouseMovement)
+			ContextActionService:BindActionAtPriority("FreecamMouseWheel",        MouseWheel, false, Enum.ContextActionPriority.High.Value, Enum.UserInputType.MouseWheel)
+			ContextActionService:BindActionAtPriority("FreecamGamepadButton",     GpButton,   false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.ButtonX, Enum.KeyCode.ButtonY)
+			ContextActionService:BindActionAtPriority("FreecamGamepadTrigger",    Trigger,    false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.ButtonR2, Enum.KeyCode.ButtonL2)
+			ContextActionService:BindActionAtPriority("FreecamGamepadThumbstick", Thumb,      false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Thumbstick1, Enum.KeyCode.Thumbstick2)
 		end
 
 		function Input.StopCapture()
@@ -775,13 +736,13 @@ local function StepFreecam(Dt)
 	local Pan = PanSpring:Update(Dt, Input.Pan(Dt))
 	local Fov = FovSpring:Update(Dt, Input.Fov(Dt))
 
-	local ZoomFactor = Sqrt(Tan(Rad(70/2))/Tan(Rad(CameraFov/2)))
+	local ZoomFactor = math.sqrt(math.tan(math.rad(70/2))/math.tan(math.rad(CameraFov/2)))
 
-	CameraFov = Clamp(CameraFov + Fov*300*(Dt/ZoomFactor), 1, 120)
+	CameraFov = math.clamp(CameraFov + Fov*300*(Dt/ZoomFactor), 1, 120)
 	CameraRot = CameraRot + Pan*Vector2.new(0.75, 1)*8*(Dt/ZoomFactor)
-	CameraRot = Vector2.new(Clamp(CameraRot.x, -Rad(90), Rad(90)), CameraRot.y%(2*Pi))
+	CameraRot = Vector2.new(math.clamp(CameraRot.x, -math.rad(90), math.rad(90)), CameraRot.y%(2*math.pi))
 
-	local CameraCFrame = CFrame.new(CameraPos)*CFrame.fromOrientation(CameraRot.x, CameraRot.y, 0)*CFrame.new(Vel*NavGain*Dt)
+	local CameraCFrame = CFrame.new(CameraPos)*CFrame.fromOrientation(CameraRot.x, CameraRot.y, 0)*CFrame.new(Vel*(State.Freecam.Speed * 1.28)*Dt)
 	CameraPos = CameraCFrame.p
 
 	Camera.CFrame = CameraCFrame
@@ -843,7 +804,10 @@ local PlayerState = {} do
 		MouseIconEnabled = UserInputService.MouseIconEnabled
 		UserInputService.MouseIconEnabled = false
 
-		if FFlagUserExitFreecamBreaksWithShiftlock and CheckMouseLockAvailability() then
+		local FFlagSuccess, FFlagResult = pcall(function()
+			return UserSettings():IsUserFeatureEnabled("UserExitFreecamBreaksWithShiftlock")
+		end)
+		if FFlagSuccess and FFlagResult and CheckMouseLockAvailability() then
 			MouseBehavior = Enum.MouseBehavior.Default
 		else
 			MouseBehavior = UserInputService.MouseBehavior
@@ -1015,8 +979,8 @@ local function ConnectESP()
 
 				if Objects.Name and Root and OnScreen then
 					Objects.Name.Text = Player.DisplayName
-					Objects.Name.Position = Vector2.new(RootPosition.X, if State.ESP.Distance or State.ESP.Health then BoxY - 32 else BoxY - 18)
-					Objects.Name.Size = 13
+					Objects.Name.Position = Vector2.new(RootPosition.X, if State.ESP.Distance or State.ESP.Health then BoxY - 43 else BoxY - 22)
+					Objects.Name.Size = 16
 					Objects.Name.Color = MainColor
 					Objects.Name.Center = true
 					Objects.Name.Outline = true
@@ -1035,8 +999,8 @@ local function ConnectESP()
 						InfoText = InfoText .. `[{math.floor(Humanoid.Health)}/{math.floor(Humanoid.MaxHealth)}] [{math.floor(Humanoid.Health / math.max(Humanoid.MaxHealth, 1) * 100)}%]`
 					end
 					Objects.Info.Text = InfoText
-					Objects.Info.Position = Vector2.new(RootPosition.X, BoxY - 16)
-					Objects.Info.Size = 12
+					Objects.Info.Position = Vector2.new(RootPosition.X, BoxY - 21)
+					Objects.Info.Size = 14
 					Objects.Info.Color = Color3.fromRGB(255, 255, 255)
 					Objects.Info.Center = true
 					Objects.Info.Outline = true
@@ -1134,6 +1098,17 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 	if Ok and typeof(Data) == "table" then
 		State.Skids = Data :: { [string]: any }
 	end
+end
+
+local function CopyToClipboard(Text: string): boolean
+	if typeof(setclipboard) == "function" then
+		setclipboard(Text)
+		return true
+	elseif typeof(toclipboard) == "function" then
+		toclipboard(Text)
+		return true
+	end
+	return false
 end
 
 local function QueueOnTeleport()
@@ -1257,7 +1232,6 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 		end
 		if typeof(Data.FreecamSpeed) == "number" then
 			State.Freecam.Speed = Data.FreecamSpeed
-			NavGain = Data.FreecamSpeed * 1.28
 		end
 		if typeof(Data.WalkFlingStrength) == "number" then
 			State.WalkFling.Strength = math.min(Data.WalkFlingStrength, 1000)
@@ -1447,6 +1421,10 @@ local function DestroyAll()
 				State.Noclip.Connection:Disconnect()
 				State.Noclip.Connection = nil
 			end
+			for _, Connection in State.Noclip.DisabledConnections do
+				Connection:Enable()
+			end
+			table.clear(State.Noclip.DisabledConnections)
 			for Part in State.Noclip.Modified do
 				Part.CanCollide = true
 			end
@@ -1804,6 +1782,26 @@ RegisterCommand("destroy", {
 	end,
 })
 
+local function DisableNoclipConnections()
+	if typeof(getconnections) ~= "function" or typeof(checkcaller) ~= "function" then
+		return
+	end
+
+	for _, Connection in getconnections(RunService.Stepped) do
+		if Connection.Function and not checkcaller(Connection.Function) then
+			Connection:Disable()
+			table.insert(State.Noclip.DisabledConnections, Connection)
+		end
+	end
+end
+
+local function RestoreNoclipConnections()
+	for _, Connection in State.Noclip.DisabledConnections do
+		Connection:Enable()
+	end
+	table.clear(State.Noclip.DisabledConnections)
+end
+
 RegisterCommand("noclip", {
 	description = "Noclip",
 	arguments = function()
@@ -1816,6 +1814,7 @@ RegisterCommand("noclip", {
 			State.Noclip.Enabled = Target
 
 			if Target then
+				DisableNoclipConnections()
 				State.Noclip.Connection = RunService.Stepped:Connect(function()
 					local Character = LocalPlayer.Character
 					if not Character then
@@ -1833,6 +1832,7 @@ RegisterCommand("noclip", {
 					State.Noclip.Connection:Disconnect()
 					State.Noclip.Connection = nil
 				end
+				RestoreNoclipConnections()
 				for Part in State.Noclip.Modified do
 					Part.CanCollide = true
 				end
@@ -1847,7 +1847,7 @@ RegisterCommand("noclip", {
 RegisterCommand("follow", {
 	description = "Follow",
 	arguments = function()
-		return Centurion.optional(Centurion.args.player("target", "Exact username"))
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
 	callback = function(Ctx, Target)
 		if Target == nil then
@@ -1884,16 +1884,16 @@ RegisterCommand("follow", {
 RegisterCommand("view", {
 	description = "Spectate",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("target", "Player name, or off"))
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
-	callback = function(Ctx, TargetName)
+	callback = function(Ctx, Target)
 		local Camera = workspace.CurrentCamera
 		if not Camera then
 			Ctx.error("No camera found.")
 			return
 		end
 
-		if TargetName == nil or TargetName:lower() == "off" then
+		if Target == nil then
 			State.View.Target = nil
 			if State.View.Connection then
 				State.View.Connection:Disconnect()
@@ -1917,13 +1917,6 @@ RegisterCommand("view", {
 			Camera.CameraType = if RestoredType == nil or RestoredType == Enum.CameraType.Scriptable then Enum.CameraType.Custom else RestoredType
 			return "View off"
 		end
-
-		local Result = Centurion.transform_arg(Ctx.executor, PlayerArg :: any, TargetName)
-		if not Result.success then
-			Ctx.error(Result.error)
-			return
-		end
-		local Target = Result.value :: Player
 
 		if State.View.Connection then
 			State.View.Connection:Disconnect()
@@ -1973,6 +1966,11 @@ RegisterCommand("view", {
 						State.View.OwnConnection:Disconnect()
 						State.View.OwnConnection = nil
 					end
+					return
+				end
+
+				local OwnHumanoid = NewCharacter:WaitForChild("Humanoid", 10)
+				if not OwnHumanoid then
 					return
 				end
 
@@ -2085,10 +2083,10 @@ RegisterCommand("walkspeed", {
 RegisterCommand("glue", {
 	description = "Glue",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("target", "Player name, or off"))
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
-	callback = function(Ctx, TargetName)
-		if TargetName == nil or TargetName:lower() == "off" then
+	callback = function(Ctx, Target)
+		if Target == nil then
 			State.Glue.Target = nil
 			if State.Glue.Connection then
 				State.Glue.Connection:Disconnect()
@@ -2105,13 +2103,6 @@ RegisterCommand("glue", {
 			State.Glue.OriginalPart = nil
 			return "Glue off"
 		end
-
-		local Result = Centurion.transform_arg(Ctx.executor, PlayerArg :: any, TargetName)
-		if not Result.success then
-			Ctx.error(Result.error)
-			return
-		end
-		local Target = Result.value :: Player
 
 		if State.Glue.Connection then
 			State.Glue.Connection:Disconnect()
@@ -2181,6 +2172,7 @@ RegisterCommand("fly", {
 			if Target then
 				if not State.Noclip.Enabled then
 					State.Noclip.Enabled = true
+					DisableNoclipConnections()
 					State.Noclip.Connection = RunService.Stepped:Connect(function()
 						local NoclipCharacter = LocalPlayer.Character
 						if not NoclipCharacter then
@@ -2277,6 +2269,7 @@ RegisterCommand("fly", {
 						State.Noclip.Connection:Disconnect()
 						State.Noclip.Connection = nil
 					end
+					RestoreNoclipConnections()
 					for Part in State.Noclip.Modified do
 						Part.CanCollide = true
 					end
@@ -2362,7 +2355,7 @@ RegisterCommand("walkfling", {
 RegisterCommand("crash", {
 	description = "Crash",
 	callback = function()
-		task.spawn(function()
+		task.delay(0.5, function()
 			while true do
 				Instance.new("Part", workspace)
 			end
@@ -2387,26 +2380,28 @@ RegisterCommand("rejoin", {
 RegisterCommand("serverhop", {
 	description = "Server hop",
 	callback = function(Ctx)
-		local Servers = {}
 
-		local List = TeleportService:GetServerList(game.PlaceId)
-
-		for _, Server in ipairs(List) do
-			if Server.JobId ~= game.JobId then
-				table.insert(Servers, Server.JobId)
-			end
-		end
-
-		if #Servers == 0 then
-			warn("No other servers found")
-			QueueOnTeleport()
-			TeleportService:Teleport(game.PlaceId, LocalPlayer)
-			return "Server hopping (new instance)..."
-		end
-
-		local JobId = Servers[math.random(#Servers)]
 		QueueOnTeleport()
-		TeleportService:TeleportToPlaceInstance(game.PlaceId, JobId, LocalPlayer)
+
+		local Servers = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+		local Server, Next = nil, nil
+		local function ListServers(cursor)
+			local Raw = game:HttpGet(Servers .. ((cursor and "&cursor=" .. cursor) or ""))
+			return HttpService:JSONDecode(Raw)
+		end
+
+		repeat
+			local Servers = ListServers(Next)
+			Server = Servers.data[math.random(1, (#Servers.data / 3))]
+			Next = Servers.nextPageCursor
+
+			if Server.playing < Server.maxPlayers and Server.id ~= game.JobId then
+				TeleportService:TeleportToPlaceInstance(game.PlaceId, Server.id, game.Players.LocalPlayer)
+			end
+		until Server
+
+
+
 
 		return "Server hopping..."
 	end,
@@ -2477,6 +2472,60 @@ RegisterCommand({ "tp", "to" }, {
 
 		Root.CFrame = TargetRoot.CFrame
 		return `Teleported to {Target.Name}`
+	end,
+})
+
+RegisterCommand("copyuser", {
+	description = "Copy username",
+	arguments = function()
+		return Centurion.args.fuzzy_player("target", "Player")
+	end,
+	callback = function(Ctx, Target)
+		if not CopyToClipboard(Target.Name) then
+			Ctx.error("setclipboard is not available in this environment.")
+			return
+		end
+
+		return `Copied username {Target.Name}`
+	end,
+})
+
+RegisterCommand("copyid", {
+	description = "Copy UserId",
+	arguments = function()
+		return Centurion.args.fuzzy_player("target", "Player")
+	end,
+	callback = function(Ctx, Target)
+		local Copied = tostring(Target.UserId)
+
+		if not CopyToClipboard(Copied) then
+			Ctx.error("setclipboard is not available in this environment.")
+			return
+		end
+
+		return `Copied UserId {Copied}`
+	end,
+})
+
+RegisterCommand("copyjoin", {
+	description = "Copy join script",
+	arguments = function()
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
+	end,
+	callback = function(Ctx, Target)
+		local Script: string
+		if game.JobId ~= "" then
+			Script = `game:GetService("TeleportService"):TeleportToPlaceInstance({game.PlaceId}, "{game.JobId}", game:GetService("Players").LocalPlayer)`
+		else
+			Script = `game:GetService("TeleportService"):Teleport({game.PlaceId}, game:GetService("Players").LocalPlayer)`
+		end
+
+		if not CopyToClipboard(Script) then
+			Ctx.error("setclipboard is not available in this environment.")
+			return
+		end
+
+		return `Copied join script for {game.PlaceId}` .. if game.JobId ~= "" then ` ({game.JobId})` else " (new instance)"
 	end,
 })
 
@@ -2551,9 +2600,11 @@ RegisterCommand("addskid", {
 	description = "Add skid",
 	arguments = function()
 		return Centurion.args.string("target", "Player name or UserId"),
-			Centurion.args.string("reason", "Why they are on the list")
+			Centurion.rest(Centurion.args.string("reason", "Why they are on the list"))
 	end,
 	callback = function(Ctx, TargetText, Reason)
+		Reason = table.concat(Reason, " ")
+
 		local UserId: number? = nil
 		local UserName = TargetText
 
@@ -2825,7 +2876,7 @@ RegisterCommand("esp", {
 	end,
 })
 
-RegisterCommand("espname", {
+RegisterCommand("esp name", {
 	description = "ESP name",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2842,7 +2893,7 @@ RegisterCommand("espname", {
 	end,
 })
 
-RegisterCommand("esphealth", {
+RegisterCommand("esp health", {
 	description = "ESP health",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2859,7 +2910,7 @@ RegisterCommand("esphealth", {
 	end,
 })
 
-RegisterCommand("espdistance", {
+RegisterCommand("esp distance", {
 	description = "ESP distance",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2876,7 +2927,7 @@ RegisterCommand("espdistance", {
 	end,
 })
 
-RegisterCommand("espteamcolor", {
+RegisterCommand("esp teamcolor", {
 	description = "ESP team color",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2909,7 +2960,7 @@ RegisterCommand("tracers", {
 	end,
 })
 
-RegisterCommand("tracerteamcolor", {
+RegisterCommand("tracers teamcolor", {
 	description = "Tracer team color",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2942,7 +2993,7 @@ RegisterCommand("arrows", {
 	end,
 })
 
-RegisterCommand("arrowsteamcolor", {
+RegisterCommand("arrows teamcolor", {
 	description = "Arrow team color",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -3036,7 +3087,6 @@ RegisterCommand({ "freecam", "fc" }, {
 			end
 			State.Freecam.Speed = Speed
 			SaveSettings()
-			NavGain = Speed * 1.28
 		end
 
 		local Target = if Speed == nil then not State.Freecam.Enabled else true
