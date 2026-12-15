@@ -1,0 +1,110 @@
+-- props are read-only to work around a new solver bug where a table literal
+-- that omits an optional prop fails to infer a generic pack like `T...`
+export type Command<T...> = {
+	read callback: (ctx: ExecutionContext, T...) -> ...any,
+	read description: string?,
+	read arguments: (() -> T...)?,
+	read guards: { string | Guard }?,
+}
+
+export type CommandDefinition<T...> = {
+	read description: string?,
+	read arguments: (() -> T...)?,
+	read guards: { string | Guard }?,
+}
+
+-- the callback is passed separately so that `T...` is already known when the
+-- callback is checked, which lets its parameters be inferred from `arguments`
+export type CommandBuilder<T...> = {
+	callback: (self: CommandBuilder<T...>, callback: (ctx: ExecutionContext, T...) -> ...any) -> (),
+}
+
+export type SuggestionData = {
+	text: string,
+	description: string?,
+	-- other names the input is matched against, e.g. a player's display name
+	aliases: { string }?,
+}
+
+export type Suggestion = string | SuggestionData
+
+export type SuggestionList = { read [number]: Suggestion }
+
+export type Argument<O = any> = {
+	name: string,
+	type: string,
+	optional: boolean?,
+	description: string?,
+	num_args: (number | "rest")?,
+	suggestions: SuggestionList?,
+	options: O?,
+}
+
+-- what a type's `suggestions` receives about the command being typed
+export type SuggestionContext = {
+	-- the resolved command's name
+	command: string,
+	-- the arguments before the one being typed, exactly as typed
+	arguments: { string },
+}
+
+export type SingleArgumentType<T = unknown> = {
+	kind: "single",
+	transform: (text: string, executor: Player, arg: Argument) -> Result<T>,
+	suggestions: ((text: string, executor: Player, arg: Argument, context: SuggestionContext) -> SuggestionList)?,
+	-- used instead of `transform` while typing. returns an error, or nil if the text may be valid
+	check: ((text: string, executor: Player, arg: Argument) -> string?)?,
+}
+
+export type ListArgumentType<T = unknown> = {
+	kind: "list",
+	transform: (text: { string }, executor: Player, arg: Argument) -> Result<T>,
+	suggestions: ((text: string, executor: Player, arg: Argument, context: SuggestionContext) -> SuggestionList)?,
+	check: ((text: { string }, executor: Player, arg: Argument) -> string?)?,
+}
+
+export type ArgumentType<T = unknown> = SingleArgumentType<T> | ListArgumentType<T>
+
+export type ArgumentFn<T, O = any> = (
+	name: string,
+	description: string?,
+	suggestions: SuggestionList?,
+	options: O?
+) -> T
+
+export type ExecutionContext = {
+	executor: Player,
+	command: string,
+	input: string,
+	arguments: { string },
+	response: Response?,
+
+	reply: (message: string) -> (),
+	error: (message: string) -> (),
+}
+
+export type Guard = (context: ExecutionContext) -> boolean
+
+export type FailReason = "unknown" | "guard" | "arguments" | "callback"
+
+export type Response = {
+	success: boolean,
+	message: string,
+	timestamp: number,
+}
+
+export type Ok<T = unknown> = {
+	success: true,
+	read value: T,
+}
+
+export type Err = {
+	success: false,
+	read error: string,
+}
+
+export type Result<T = unknown> = Ok<T> | Err
+
+export type CommandMap = { [string]: Command<unknown> }
+
+return nil

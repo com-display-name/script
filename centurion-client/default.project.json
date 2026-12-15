@@ -1,0 +1,24 @@
+{
+	"name": "centurion-client",
+	"tree": {
+		"$className": "DataModel",
+		"StarterPlayer": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": {
+				"$className": "StarterPlayerScripts",
+				"CenturionClient": {
+					"$className": "Folder",
+					"centurion": {
+						"$path": "src/centurion"
+					},
+					"CenturionUI": {
+						"$path": "src/centurion-ui"
+					},
+					"vide": {
+						"$path": "src/vide"
+					}
+				}
+			}
+		}
+	}
+}
