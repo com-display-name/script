@@ -117,6 +117,19 @@ local State = {
         Connection = nil :: RBXScriptConnection?
     },
 
+    DiedTP = {
+        Enabled = false,
+        Generation = 0,
+        LastDeath = nil :: CFrame?,
+        LastAlive = nil :: CFrame?,
+        LastSampleAt = 0,
+        DeathConnection = nil :: RBXScriptConnection?,
+        AliveConnection = nil :: RBXScriptConnection?,
+        TeleportConnection = nil :: RBXScriptConnection?,
+        CharacterConnection = nil :: RBXScriptConnection?,
+        RemovingConnection = nil :: RBXScriptConnection?
+    },
+
     WalkFling = {
         Enabled = false,
         Strength = 100,
@@ -2686,6 +2699,36 @@ local function DestroyAll()
 			State.PlayAnim.Animation:Destroy()
 			State.PlayAnim.Animation = nil
 		end
+	end)
+
+	pcall(function()
+		State.DiedTP.Enabled = false
+		State.DiedTP.Generation += 1
+
+		if State.DiedTP.DeathConnection then
+			State.DiedTP.DeathConnection:Disconnect()
+			State.DiedTP.DeathConnection = nil
+		end
+		if State.DiedTP.AliveConnection then
+			State.DiedTP.AliveConnection:Disconnect()
+			State.DiedTP.AliveConnection = nil
+		end
+		if State.DiedTP.TeleportConnection then
+			State.DiedTP.TeleportConnection:Disconnect()
+			State.DiedTP.TeleportConnection = nil
+		end
+		if State.DiedTP.CharacterConnection then
+			State.DiedTP.CharacterConnection:Disconnect()
+			State.DiedTP.CharacterConnection = nil
+		end
+		if State.DiedTP.RemovingConnection then
+			State.DiedTP.RemovingConnection:Disconnect()
+			State.DiedTP.RemovingConnection = nil
+		end
+
+		State.DiedTP.LastDeath = nil
+		State.DiedTP.LastAlive = nil
+		State.DiedTP.LastSampleAt = 0
 	end)
 
 	pcall(function()
@@ -5946,6 +5989,223 @@ RegisterCommand("playanim", {
 		end
 
 		return `Playing animation {math.floor(Id)}`
+	end,
+})
+
+local function DiedTPRoot(Character: Model?): BasePart?
+	if not Character then
+		return nil
+	end
+	return (Character:FindFirstChild("HumanoidRootPart") or Character:FindFirstChild("RootPart")) :: BasePart?
+end
+
+local function ClearDiedTP()
+	if State.DiedTP.DeathConnection then
+		State.DiedTP.DeathConnection:Disconnect()
+		State.DiedTP.DeathConnection = nil
+	end
+	if State.DiedTP.AliveConnection then
+		State.DiedTP.AliveConnection:Disconnect()
+		State.DiedTP.AliveConnection = nil
+	end
+	if State.DiedTP.TeleportConnection then
+		State.DiedTP.TeleportConnection:Disconnect()
+		State.DiedTP.TeleportConnection = nil
+	end
+	if State.DiedTP.CharacterConnection then
+		State.DiedTP.CharacterConnection:Disconnect()
+		State.DiedTP.CharacterConnection = nil
+	end
+	if State.DiedTP.RemovingConnection then
+		State.DiedTP.RemovingConnection:Disconnect()
+		State.DiedTP.RemovingConnection = nil
+	end
+	State.DiedTP.LastDeath = nil
+	State.DiedTP.LastAlive = nil
+	State.DiedTP.LastSampleAt = 0
+end
+
+local function RememberAlivePos(Character: Model?)
+	local Root = DiedTPRoot(Character)
+	local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+	if not Root or not Humanoid or Humanoid.Health <= 0 then
+		return
+	end
+
+	local Ok, Frame = pcall(function()
+		return Root.CFrame
+	end)
+	if Ok and Frame.Position.Y > workspace.FallenPartsDestroyHeight + 10 then
+		State.DiedTP.LastAlive = Frame
+	end
+end
+
+local function CaptureDeathPos(Character: Model?)
+	if not Character then
+		return
+	end
+
+	local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+	if Humanoid and Humanoid.Health > 0 then
+		return
+	end
+
+	local Root = DiedTPRoot(Character)
+	local TargetPos: CFrame? = nil
+	if Root then
+		local Ok, Frame = pcall(function()
+			return Root.CFrame
+		end)
+		if Ok and Frame.Position.Y > workspace.FallenPartsDestroyHeight + 10 and (not State.DiedTP.LastAlive or (Frame.Position - State.DiedTP.LastAlive.Position).Magnitude <= 25) then
+			TargetPos = Frame
+		end
+	end
+
+	State.DiedTP.LastDeath = TargetPos or State.DiedTP.LastAlive
+end
+
+local function WatchDiedTPDeath(Character: Model, Generation: number)
+	task.spawn(function()
+		local Humanoid = Character:WaitForChild("Humanoid", 10) :: Humanoid?
+		if not Humanoid then
+			return
+		end
+		if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation then
+			return
+		end
+
+		if State.DiedTP.DeathConnection then
+			State.DiedTP.DeathConnection:Disconnect()
+			State.DiedTP.DeathConnection = nil
+		end
+
+		State.DiedTP.DeathConnection = Humanoid.Died:Connect(function()
+			if State.DiedTP.Enabled and Generation == State.DiedTP.Generation then
+				CaptureDeathPos(Character)
+			end
+		end)
+	end)
+end
+
+local function ReturnToDeathPos(Character: Model, Generation: number)
+	if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation then
+		return
+	end
+
+	local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+	local Root = DiedTPRoot(Character)
+	local TargetPos = State.DiedTP.LastDeath
+	if not Humanoid or not Root or not TargetPos then
+		return
+	end
+
+	local LiveHumanoid = Humanoid :: Humanoid
+	local LiveRoot = Root :: BasePart
+	local LiveTarget = TargetPos :: CFrame
+
+	if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude <= 3 then
+		State.DiedTP.LastDeath = nil
+		return
+	end
+
+	if State.DiedTP.TeleportConnection then
+		State.DiedTP.TeleportConnection:Disconnect()
+		State.DiedTP.TeleportConnection = nil
+	end
+
+	local PreviousPlatformStand = LiveHumanoid.PlatformStand
+	LiveHumanoid.Sit = false
+	LiveHumanoid.PlatformStand = true
+
+	local Frames = 0
+	local Settled = 0
+	local Connection: RBXScriptConnection?
+	local function Finish()
+		if Connection then
+			Connection:Disconnect()
+			if State.DiedTP.TeleportConnection == Connection then
+				State.DiedTP.TeleportConnection = nil
+			end
+		end
+		if LiveHumanoid.Parent then
+			LiveHumanoid.PlatformStand = PreviousPlatformStand
+		end
+		State.DiedTP.LastDeath = nil
+	end
+
+	Connection = RunService.PreSimulation:Connect(function()
+		if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation or LocalPlayer.Character ~= Character or not LiveRoot.Parent or not LiveHumanoid.Parent or LiveHumanoid.Health <= 0 then
+			Finish()
+			return
+		end
+
+		if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude > 0.1 then
+			LiveRoot.CFrame = LiveTarget
+			LiveRoot.AssemblyLinearVelocity = Vector3.zero
+			LiveRoot.AssemblyAngularVelocity = Vector3.zero
+			Settled = 0
+		else
+			Settled += 1
+		end
+
+		Frames += 1
+		if Settled >= 30 then
+			Finish()
+		elseif Frames >= 120 then
+			Finish()
+		end
+	end)
+	State.DiedTP.TeleportConnection = Connection
+end
+
+RegisterCommand("diedtp", {
+	description = "Return to death spot on respawn",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.DiedTP.Enabled else Value
+
+		if Target ~= State.DiedTP.Enabled then
+			ClearDiedTP()
+			State.DiedTP.Enabled = Target
+			State.DiedTP.Generation += 1
+			local Generation = State.DiedTP.Generation
+
+			if Target then
+				State.DiedTP.CharacterConnection = LocalPlayer.CharacterAdded:Connect(function(Character)
+					if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation then
+						return
+					end
+					WatchDiedTPDeath(Character, Generation)
+					if State.DiedTP.LastDeath then
+						ReturnToDeathPos(Character, Generation)
+					end
+				end)
+				State.DiedTP.RemovingConnection = LocalPlayer.CharacterRemoving:Connect(function(Character)
+					if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation or State.DiedTP.LastDeath then
+						return
+					end
+					CaptureDeathPos(Character)
+				end)
+				State.DiedTP.AliveConnection = RunService.PreSimulation:Connect(function()
+					local Now = os.clock()
+					if Now - State.DiedTP.LastSampleAt < 0.15 then
+						return
+					end
+					State.DiedTP.LastSampleAt = Now
+					RememberAlivePos(LocalPlayer.Character)
+				end)
+
+				local Character = LocalPlayer.Character
+				if Character then
+					WatchDiedTPDeath(Character, Generation)
+					RememberAlivePos(Character)
+				end
+			end
+		end
+
+		return `DiedTP {(State.DiedTP.Enabled and "on" or "off")}`
 	end,
 })
 
