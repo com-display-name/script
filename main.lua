@@ -97,6 +97,11 @@ local State = {
         PreviousPlatformStand = false
     },
 
+    Swim = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?
+    },
+
     WalkFling = {
         Enabled = false,
         Strength = 100,
@@ -2786,6 +2791,22 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		if State.Swim.Enabled then
+			State.Swim.Enabled = false
+			if State.Swim.Connection then
+				State.Swim.Connection:Disconnect()
+				State.Swim.Connection = nil
+			end
+
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid and Humanoid:GetState() == Enum.HumanoidStateType.Swimming then
+				Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+	end)
+
+	pcall(function()
 		if State.AntiFling.Enabled then
 			State.AntiFling.Enabled = false
 			if State.AntiFling.PreConnection then
@@ -3629,6 +3650,77 @@ RegisterCommand("fly", {
 		end
 
 		return `Fly {(State.Fly.Enabled and "on" or "off")} (speed {State.Fly.Speed})`
+	end,
+})
+
+RegisterCommand("swim", {
+	description = "Swim anywhere",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.Swim.Enabled else Value
+
+		if Target ~= State.Swim.Enabled then
+			State.Swim.Enabled = Target
+
+			if Target then
+				State.Swim.Connection = RunService.Heartbeat:Connect(function()
+					local Character = LocalPlayer.Character
+					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					local Camera = workspace.CurrentCamera
+					if not Humanoid or not Root or not Camera or Humanoid.Health <= 0 then
+						return
+					end
+
+					if Humanoid:GetState() ~= Enum.HumanoidStateType.Swimming then
+						Humanoid:ChangeState(Enum.HumanoidStateType.Swimming)
+					end
+
+					local Typing = UserInputService:GetFocusedTextBox() ~= nil
+					local Move = Vector3.zero
+					if not Typing then
+						if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+							Move += Camera.CFrame.LookVector
+						end
+						if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+							Move -= Camera.CFrame.LookVector
+						end
+						if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+							Move += Camera.CFrame.RightVector
+						end
+						if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+							Move -= Camera.CFrame.RightVector
+						end
+						if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+							Move += Vector3.new(0, 1, 0)
+						end
+						if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+							Move -= Vector3.new(0, 1, 0)
+						end
+					end
+
+					if Move.Magnitude > 0 then
+						Move = Move.Unit
+					end
+					Root.AssemblyLinearVelocity = Move * math.max(Humanoid.WalkSpeed, 1)
+				end)
+			else
+				if State.Swim.Connection then
+					State.Swim.Connection:Disconnect()
+					State.Swim.Connection = nil
+				end
+
+				local Character = LocalPlayer.Character
+				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+				if Humanoid and Humanoid:GetState() == Enum.HumanoidStateType.Swimming then
+					Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+				end
+			end
+		end
+
+		return `Swim {(State.Swim.Enabled and "on" or "off")}`
 	end,
 })
 
