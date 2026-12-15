@@ -42,6 +42,7 @@ local TextChatService = cloneref(game:GetService("TextChatService")) :: TextChat
 local GuiService = cloneref(game:GetService("GuiService")) :: GuiService
 local ProximityPromptService = cloneref(game:GetService("ProximityPromptService")) :: ProximityPromptService
 local MarketplaceService = cloneref(game:GetService("MarketplaceService")) :: MarketplaceService
+local Terrain = cloneref(workspace:FindFirstChildWhichIsA("Terrain")) :: Terrain
 
 local LocalPlayer = Players.LocalPlayer :: Player
 
@@ -101,7 +102,8 @@ local State = {
 
     Swim = {
         Enabled = false,
-        Connection = nil :: RBXScriptConnection?
+        Connection = nil :: RBXScriptConnection?,
+        LastPos = nil :: Region3?
     },
 
     InstantPrompt = {
@@ -2871,6 +2873,11 @@ local function DestroyAll()
 				State.Swim.Connection = nil
 			end
 
+			if Terrain and State.Swim.LastPos then
+				Terrain:ReplaceMaterial(State.Swim.LastPos, 4, Enum.Material.Water, Enum.Material.Air)
+				State.Swim.LastPos = nil
+			end
+
 			local Character = LocalPlayer.Character
 			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 			if Humanoid and Humanoid:GetState() == Enum.HumanoidStateType.Swimming then
@@ -3758,27 +3765,35 @@ RegisterCommand("swim", {
 			State.Swim.Enabled = Target
 
 			if Target then
-				State.Swim.Connection = RunService.Stepped:Connect(function()
+				State.Swim.Connection = RunService.PreSimulation:Connect(function()
 					local Character = LocalPlayer.Character
 					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if not Humanoid or not Root or Humanoid.Health <= 0 then
+					if not Humanoid or not Root or Humanoid.Health <= 0 or not Terrain then
 						return
 					end
 
-					if Humanoid:GetState() ~= Enum.HumanoidStateType.Swimming then
-						Humanoid:ChangeState(Enum.HumanoidStateType.Swimming)
-					end
+					local Moving = Humanoid.MoveDirection ~= Vector3.zero
+					local Space = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+					local Factor = (Moving or Space) and Vector3.new(6, 6, 6) or Vector3.new(2, 1, 2)
+					local Pos = Root.Position - Vector3.new(0, 1, 0)
+					local NewPos = Region3.new(Pos - Factor, Pos + Factor):ExpandToGrid(4)
 
-					local MoveDirection = Humanoid.MoveDirection
-					if MoveDirection.Magnitude > 0 then
-						Root.AssemblyLinearVelocity = MoveDirection * math.max(Humanoid.WalkSpeed, 1)
+					if State.Swim.LastPos then
+						Terrain:ReplaceMaterial(State.Swim.LastPos, 4, Enum.Material.Water, Enum.Material.Air)
 					end
+					Terrain:ReplaceMaterial(NewPos, 4, Enum.Material.Air, Enum.Material.Water)
+					State.Swim.LastPos = NewPos
 				end)
 			else
 				if State.Swim.Connection then
 					State.Swim.Connection:Disconnect()
 					State.Swim.Connection = nil
+				end
+
+				if Terrain and State.Swim.LastPos then
+					Terrain:ReplaceMaterial(State.Swim.LastPos, 4, Enum.Material.Water, Enum.Material.Air)
+					State.Swim.LastPos = nil
 				end
 
 				local Character = LocalPlayer.Character
