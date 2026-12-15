@@ -2272,7 +2272,7 @@ local function RegisterCommand(Name, Definition)
 		local Packed = table.pack(...)
 		for i = 1, Packed.n do
 			local Arg = Packed[i]
-			if typeof(Arg) == "number" and (Arg ~= Arg or Arg == math.huge or Arg == -math.huge) then
+			if typeof(Arg) == "number" and Name ~= "fpscap" and (Arg ~= Arg or Arg == math.huge or Arg == -math.huge) then
 				Ctx.error("Please enter a valid number.")
 				return
 			end
@@ -4802,7 +4802,7 @@ RegisterCommand("fpscap", {
 			Ctx.error("FPS limiting is not supported by your executor.")
 			return
 		end
-		if Value == nil then
+		if Value == nil or Value ~= Value or Value == math.huge or Value == -math.huge then
 			setfpscap(0)
 			return "FPS uncapped"
 		end
