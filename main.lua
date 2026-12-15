@@ -82,7 +82,8 @@ local State = {
         TargetRoot = nil :: BasePart?,
         AppliedPart = nil :: BasePart?,
         OriginalPart = nil :: BasePart?,
-        OriginalRef = nil :: any
+        OriginalRef = nil :: any,
+        Offset = 2
     },
 
     Fly = {
@@ -3405,7 +3406,7 @@ RegisterCommand("glue", {
 				State.Glue.Humanoid.PlatformStand = true
 			end
 
-			local GlueOffset = TargetPart.CFrame.LookVector * 2
+			local GlueOffset = TargetPart.CFrame.LookVector * State.Glue.Offset
 			Root.CFrame = CFrame.new(TargetPart.Position - GlueOffset) * (TargetPart.CFrame - TargetPart.CFrame.Position)
 			Root.AssemblyLinearVelocity = Vector3.zero
 			Root.AssemblyAngularVelocity = Vector3.zero
@@ -3719,7 +3720,9 @@ RegisterCommand("fling", {
 		end
 
 		local WasGlueTarget = State.Glue.Target
+		local WasGlueOffset = State.Glue.Offset
 		local WasWalkFling = State.WalkFling.Enabled
+		State.Glue.Offset = 0
 
 		Centurion.execute_text(`glue {Target.Name}`)
 		Centurion.execute_text("walkfling on")
@@ -3731,6 +3734,8 @@ RegisterCommand("fling", {
 			if State.Fling.Thread ~= Thread then
 				return
 			end
+
+			State.Glue.Offset = WasGlueOffset
 
 			if WasGlueTarget and WasGlueTarget ~= Target then
 				Centurion.execute_text(`glue {WasGlueTarget.Name}`)
