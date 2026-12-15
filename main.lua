@@ -40,6 +40,7 @@ local TweenService = cloneref(game:GetService("TweenService")) :: TweenService
 local CoreGui = cloneref(game:GetService("CoreGui")) :: CoreGui
 local TextChatService = cloneref(game:GetService("TextChatService")) :: TextChatService
 local GuiService = cloneref(game:GetService("GuiService")) :: GuiService
+local ProximityPromptService = cloneref(game:GetService("ProximityPromptService")) :: ProximityPromptService
 
 local LocalPlayer = Players.LocalPlayer :: Player
 
@@ -100,6 +101,13 @@ local State = {
     Swim = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?
+    },
+
+    InstantPrompt = {
+        Enabled = false,
+        ShownConnection = nil :: RBXScriptConnection?,
+        HiddenConnection = nil :: RBXScriptConnection?,
+        Modified = {} :: { [ProximityPrompt]: number }
     },
 
     WalkFling = {
@@ -2807,6 +2815,26 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		State.InstantPrompt.Enabled = false
+
+		if State.InstantPrompt.ShownConnection then
+			State.InstantPrompt.ShownConnection:Disconnect()
+			State.InstantPrompt.ShownConnection = nil
+		end
+		if State.InstantPrompt.HiddenConnection then
+			State.InstantPrompt.HiddenConnection:Disconnect()
+			State.InstantPrompt.HiddenConnection = nil
+		end
+
+		for Prompt, OldDuration in State.InstantPrompt.Modified do
+			if Prompt.Parent then
+				Prompt.HoldDuration = OldDuration
+			end
+		end
+		table.clear(State.InstantPrompt.Modified)
+	end)
+
+	pcall(function()
 		if State.AntiFling.Enabled then
 			State.AntiFling.Enabled = false
 			if State.AntiFling.PreConnection then
@@ -3697,6 +3725,64 @@ RegisterCommand("swim", {
 		end
 
 		return `Swim {(State.Swim.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("instantprompt", {
+	description = "Make prompts instant",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.InstantPrompt.Enabled else Value
+
+		if Target ~= State.InstantPrompt.Enabled then
+			State.InstantPrompt.Enabled = Target
+
+			local function ApplyPrompt(Prompt: ProximityPrompt)
+				if State.InstantPrompt.Modified[Prompt] == nil then
+					State.InstantPrompt.Modified[Prompt] = Prompt.HoldDuration
+				end
+				Prompt.HoldDuration = 0
+			end
+
+			if Target then
+				State.InstantPrompt.ShownConnection = ProximityPromptService.PromptShown:Connect(function(Prompt: ProximityPrompt)
+					ApplyPrompt(Prompt)
+				end)
+				State.InstantPrompt.HiddenConnection = ProximityPromptService.PromptHidden:Connect(function(Prompt: ProximityPrompt)
+					local OldDuration = State.InstantPrompt.Modified[Prompt]
+					if OldDuration ~= nil then
+						Prompt.HoldDuration = OldDuration
+						State.InstantPrompt.Modified[Prompt] = nil
+					end
+				end)
+
+				for _, Prompt in workspace:GetDescendants() do
+					if Prompt:IsA("ProximityPrompt") then
+						ApplyPrompt(Prompt)
+					end
+				end
+			else
+				if State.InstantPrompt.ShownConnection then
+					State.InstantPrompt.ShownConnection:Disconnect()
+					State.InstantPrompt.ShownConnection = nil
+				end
+				if State.InstantPrompt.HiddenConnection then
+					State.InstantPrompt.HiddenConnection:Disconnect()
+					State.InstantPrompt.HiddenConnection = nil
+				end
+
+				for Prompt, OldDuration in State.InstantPrompt.Modified do
+					if Prompt.Parent then
+						Prompt.HoldDuration = OldDuration
+					end
+				end
+				table.clear(State.InstantPrompt.Modified)
+			end
+		end
+
+		return `InstantPrompt {(State.InstantPrompt.Enabled and "on" or "off")}`
 	end,
 })
 
