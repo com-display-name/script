@@ -99,6 +99,7 @@ local State = {
 
     Swim = {
         Enabled = false,
+        Speed = 50,
         Connection = nil :: RBXScriptConnection?
     },
 
@@ -3665,7 +3666,7 @@ RegisterCommand("swim", {
 			State.Swim.Enabled = Target
 
 			if Target then
-				State.Swim.Connection = RunService.Heartbeat:Connect(function()
+				State.Swim.Connection = RunService.PreSimulation:Connect(function(Dt)
 					local Character = LocalPlayer.Character
 					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -3704,7 +3705,11 @@ RegisterCommand("swim", {
 					if Move.Magnitude > 0 then
 						Move = Move.Unit
 					end
-					Root.AssemblyLinearVelocity = Move * math.max(Humanoid.WalkSpeed, 1)
+
+					Root.AssemblyLinearVelocity = Vector3.zero
+					Root.AssemblyAngularVelocity = Vector3.zero
+					Root.CFrame += Move * State.Swim.Speed * Dt
+					Root.CFrame = CFrame.new(Root.CFrame.Position) * (Camera.CFrame - Camera.CFrame.Position)
 				end)
 			else
 				if State.Swim.Connection then
