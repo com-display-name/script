@@ -106,6 +106,12 @@ local State = {
         LastPos = nil :: Region3?
     },
 
+    ShiftLock = {
+        Enabled = false,
+        PreviousMouseBehavior = nil :: Enum.MouseBehavior?,
+        PreviousMouseIconEnabled = nil :: boolean?
+    },
+
     InstantPrompt = {
         Enabled = false,
         ShownConnection = nil :: RBXScriptConnection?,
@@ -2894,6 +2900,21 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		if State.ShiftLock.Enabled then
+			State.ShiftLock.Enabled = false
+
+			if State.ShiftLock.PreviousMouseBehavior ~= nil then
+				UserInputService.MouseBehavior = State.ShiftLock.PreviousMouseBehavior :: Enum.MouseBehavior
+				State.ShiftLock.PreviousMouseBehavior = nil
+			end
+			if State.ShiftLock.PreviousMouseIconEnabled ~= nil then
+				UserInputService.MouseIconEnabled = State.ShiftLock.PreviousMouseIconEnabled :: boolean
+				State.ShiftLock.PreviousMouseIconEnabled = nil
+			end
+		end
+	end)
+
+	pcall(function()
 		State.InstantPrompt.Enabled = false
 
 		if State.InstantPrompt.ShownConnection then
@@ -5406,6 +5427,38 @@ RegisterCommand("thirdperson", {
 		end
 
 		return `Third person {(Target and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("enableshiftlock", {
+	description = "Enable shift lock",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.ShiftLock.Enabled else Value
+
+		if Target ~= State.ShiftLock.Enabled then
+			State.ShiftLock.Enabled = Target
+
+			if Target then
+				State.ShiftLock.PreviousMouseBehavior = UserInputService.MouseBehavior
+				State.ShiftLock.PreviousMouseIconEnabled = UserInputService.MouseIconEnabled
+				UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+				UserInputService.MouseIconEnabled = false
+			else
+				if State.ShiftLock.PreviousMouseBehavior ~= nil then
+					UserInputService.MouseBehavior = State.ShiftLock.PreviousMouseBehavior :: Enum.MouseBehavior
+					State.ShiftLock.PreviousMouseBehavior = nil
+				end
+				if State.ShiftLock.PreviousMouseIconEnabled ~= nil then
+					UserInputService.MouseIconEnabled = State.ShiftLock.PreviousMouseIconEnabled :: boolean
+					State.ShiftLock.PreviousMouseIconEnabled = nil
+				end
+			end
+		end
+
+		return `ShiftLock {(State.ShiftLock.Enabled and "on" or "off")}`
 	end,
 })
 
