@@ -2686,11 +2686,21 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		local WasSpinning = State.SpinBot.Connection ~= nil
+
 		if State.SpinBot.Connection then
 			State.SpinBot.Connection:Disconnect()
 			State.SpinBot.Connection = nil
 		end
 		State.SpinBot.Speed = 0
+
+		if WasSpinning then
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Humanoid.AutoRotate = true
+			end
+		end
 	end)
 
 	pcall(function()
@@ -5825,7 +5835,11 @@ RegisterCommand("spinbot", {
 		if Amount ~= 0 and not State.SpinBot.Connection then
 			State.SpinBot.Connection = RunService.Heartbeat:Connect(function(Dt)
 				local Character = LocalPlayer.Character
+				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 				local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if Humanoid then
+					Humanoid.AutoRotate = false
+				end
 				if Root then
 					Root.CFrame = Root.CFrame * CFrame.Angles(0, math.rad(State.SpinBot.Speed) * Dt, 0)
 				end
@@ -5833,6 +5847,12 @@ RegisterCommand("spinbot", {
 		elseif Amount == 0 and State.SpinBot.Connection then
 			State.SpinBot.Connection:Disconnect()
 			State.SpinBot.Connection = nil
+
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Humanoid.AutoRotate = true
+			end
 		end
 
 		if Amount == 0 then
