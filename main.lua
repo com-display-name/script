@@ -1754,6 +1754,10 @@ local function InstallNoclipHook()
 	end
 end
 
+local function NotifySwimNoclip()
+	Notify("Swim + Noclip", "Swim does not work while noclip is on. Turn noclip off to swim.", "error")
+end
+
 local function EnableNoclip()
 	if State.Noclip.Enabled then
 		return
@@ -1761,6 +1765,9 @@ local function EnableNoclip()
 
 	State.Noclip.Enabled = true
 	InstallNoclipHook()
+	if State.Swim.Enabled then
+		NotifySwimNoclip()
+	end
 	DisableNoclipConnections()
 
 	local LastNoclipCharacter: Model? = nil
@@ -3765,6 +3772,10 @@ RegisterCommand("swim", {
 			State.Swim.Enabled = Target
 
 			if Target then
+				if State.Noclip.Enabled then
+					NotifySwimNoclip()
+				end
+
 				State.Swim.Connection = RunService.PreSimulation:Connect(function()
 					local Character = LocalPlayer.Character
 					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
@@ -3775,7 +3786,7 @@ RegisterCommand("swim", {
 
 					local Moving = Humanoid.MoveDirection ~= Vector3.zero
 					local Space = UserInputService:IsKeyDown(Enum.KeyCode.Space)
-					local Factor = (Moving or Space) and Vector3.new(12, 12, 12) or Vector3.new(4, 2, 4)
+					local Factor = (Moving or Space) and Vector3.new(6, 6, 6) or Vector3.new(2, 1, 2)
 					local Pos = Root.Position - Vector3.new(0, 1, 0)
 					local NewPos = Region3.new(Pos - Factor, Pos + Factor):ExpandToGrid(4)
 
