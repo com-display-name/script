@@ -1,7 +1,8 @@
 --!strict
 
 if typeof(getgenv) == "function" and getgenv().__centurion_loader_destroy then
-	getgenv().__centurion_loader_destroy()
+	pcall(getgenv().__centurion_loader_destroy)
+	getgenv().__centurion_loader_destroy = nil
 end
 
 local CenturionLibrary = loadstring(game:HttpGet("https://raw.githubusercontent.com/com-display-name/script/refs/heads/main/centurion-client/main.lua"))()
@@ -48,8 +49,11 @@ local State = {
     Noclip = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?,
-        Modified = {} :: { [BasePart]: boolean },
-        DisabledConnections = {} :: { any }
+        Modified = {} :: { [BasePart]: { CanCollide: boolean, CanQuery: boolean, CanTouch: boolean } },
+        DisabledConnections = {} :: { any },
+        Hooked = false,
+        OldIndex = nil :: ((any, any) -> any)?,
+        OldNewIndex = nil :: ((any, any, any) -> any)?
     },
 
     Follow = {
@@ -117,12 +121,6 @@ local State = {
         StartedAt = 0
     },
 
-    OwnershipDebug = {
-        Enabled = false,
-        WasOwned = false,
-        Connection = nil :: RBXScriptConnection?
-    },
-
     ESP = {
         Enabled = false,
         Name = true,
@@ -133,6 +131,7 @@ local State = {
         TracerTeamColor = true,
         Arrows = false,
         ArrowsTeamColor = true,
+        Skeleton = false,
         Connection = nil :: RBXScriptConnection?,
         Objects = {} :: { [Player]: any }
     },
@@ -144,6 +143,16 @@ local State = {
     },
 
     InfJump = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?
+    },
+
+    NoSit = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?
+    },
+
+    NoVoid = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?
     },
@@ -219,6 +228,15 @@ local State = {
     Skids = {} :: { [string]: any },
     SkidWatch = nil :: RBXScriptConnection?,
 
+    Logs = {
+        Join = {} :: { string },
+        Death = {} :: { string },
+        Leave = {} :: { string }
+    },
+    LogCharacterConnections = {} :: { [Player]: RBXScriptConnection },
+    LogDiedConnections = {} :: { [Player]: RBXScriptConnection },
+    LogWatchConnections = {} :: { RBXScriptConnection },
+
     Prefix = ".",
     ChatConnections = {} :: { RBXScriptConnection },
     ChatDebug = false,
@@ -231,7 +249,6 @@ local State = {
     Defaults = {
         HipHeight = nil :: number?,
         WalkSpeed = nil :: number?,
-        CameraSubject = nil :: Instance?,
         CameraType = nil :: Enum.CameraType?,
         FieldOfView = nil :: number?,
         CameraMaxZoomDistance = nil :: number?,
@@ -261,7 +278,10 @@ local State = {
         ColorEnabled = nil :: boolean?,
         BlurSize = nil :: number?,
         BlurEnabled = nil :: boolean?,
-        ClockTime = nil :: number?
+        ClockTime = nil :: number?,
+        JumpPower = nil :: number?,
+        JumpHeight = nil :: number?,
+        UseJumpPower = nil :: boolean?
     },
 
     HipHeight = {
@@ -272,11 +292,29 @@ local State = {
         Value = nil :: number?
     },
 
-    RespawnConnection = nil :: RBXScriptConnection?
+    Jump = {
+        Value = nil :: number?
+    },
+
+    ClickTP = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?
+    },
+
+    SpinBot = {
+        Speed = 0,
+        Connection = nil :: RBXScriptConnection?
+    },
+
+    Binds = {} :: { [Enum.KeyCode]: string },
+    BindConnection = nil :: RBXScriptConnection?,
+
+    RespawnConnection = nil :: RBXScriptConnection?,
+    CameraConnection = nil :: RBXScriptConnection?
 
 }
 
-local PlayerArg = Centurion.args.fuzzy_player("player", "Player name, display name, or prefix")
+local PlayerArg = Centurion.args.fuzzy_player("player", "Player")
 
 if Centurion.set_skid_filter then
 	Centurion.set_skid_filter(function(Player)
@@ -296,6 +334,79 @@ local function StripPrefix(Text: string): string
 	return Text
 end
 
+local function SimpleError(Message: any): string
+	local Text = tostring(Message)
+	local Prefix = State.Prefix
+
+	if Text:find("Unknown command", 1, true) == 1 then
+		return `Unknown command. Type {Prefix}cmds to see all commands.`
+	end
+
+	local Missing = Text:match("^Missing required argument: (.+)$")
+	if Missing then
+		return `Missing argument: {Missing}. Type {Prefix}cmds to see how to use this command.`
+	end
+
+	if Text:find("Expected no arguments", 1, true) == 1 or Text:find("Expected at most", 1, true) == 1 then
+		return `Too many arguments. Type {Prefix}cmds to see how to use this command.`
+	end
+
+	local Inner = Text:match("^Invalid value[^:]*: (.+)$") or Text
+
+	local SuggestedName, Suggestion = Inner:match("^Player '(.+)' not found%. Did you mean (.+)%?$")
+	if SuggestedName then
+		return `Player '{SuggestedName}' was not found. Did you mean {Suggestion}?`
+	end
+
+	local PlayerName = Inner:match("^Player '(.+)' not found%.$")
+	if PlayerName then
+		return `Player '{PlayerName}' was not found. Please check the spelling and try again.`
+	end
+
+	local Value, Rest = Inner:match("^'(.+)' (.*)$")
+	if Value and Rest then
+		if Rest == "is not a number" then
+			return `'{Value}' is not a number. Please enter a number.`
+		elseif Rest == "is not a boolean" then
+			return `'{Value}' is not valid. Please enter on or off.`
+		elseif Rest == "is not an integer" then
+			return `'{Value}' is not a whole number. Please enter a whole number.`
+		elseif Rest:find("matches more than one player", 1, true) == 1 then
+			local List = Rest:match(": (.+)%.$") or Rest:match(": (.+)$")
+			return `'{Value}' matches more than one player: {List}. Please type more of the name.`
+		elseif Rest:find("is not available", 1, true) == 1 then
+			return `'{Value}' is not available here.`
+		elseif Rest == "can't be used here." then
+			return `'{Value}' cannot be used here.`
+		end
+	end
+
+	if Inner == "Vector must have 3 components." then
+		return "Please enter 3 numbers, for example: 10,5,10."
+	elseif Inner == "Vector must have 2 components." then
+		return "Please enter 2 numbers, for example: 10,5."
+	elseif Inner == "All vector components must be valid numbers." then
+		return "Please enter numbers only, for example: 10,5,10."
+	end
+
+	if Text == "Failed to execute command." then
+		return "Something went wrong. Please try again."
+	end
+
+	if #Text > 120 then
+		return "Something went wrong. Please try again."
+	end
+
+	return Text
+end
+
+local function SimplifyResponse(Ctx: any): any
+	if Ctx and Ctx.response and not Ctx.response.success then
+		Ctx.response.message = SimpleError(Ctx.response.message)
+	end
+	return Ctx
+end
+
 Centurion.resolve_command = function(Text: string)
 	local Stripped = StripPrefix(Text)
 	local Resolution = OriginalResolveCommand(Stripped)
@@ -312,11 +423,11 @@ Centurion.execute_command = function(Executor: Player, Name: string, Args: { str
 	if Name:sub(1, #State.Prefix) == State.Prefix then
 		Name = Name:sub(#State.Prefix + 1)
 	end
-	return OriginalExecuteCommand(Executor, Name, Args, Input)
+	return SimplifyResponse(OriginalExecuteCommand(Executor, Name, Args, Input))
 end
 
 Centurion.execute_text = function(Text: string)
-	return OriginalExecuteText(StripPrefix(Text))
+	return SimplifyResponse(OriginalExecuteText(StripPrefix(Text)))
 end
 
 State.RespawnConnection = LocalPlayer.CharacterAdded:Connect(function(Character)
@@ -329,6 +440,10 @@ State.RespawnConnection = LocalPlayer.CharacterAdded:Connect(function(Character)
 	end
 	if State.WalkSpeed.Value ~= nil then
 		Humanoid.WalkSpeed = State.WalkSpeed.Value
+	end
+	if State.Jump.Value ~= nil then
+		Humanoid.UseJumpPower = true
+		Humanoid.JumpPower = State.Jump.Value
 	end
 end)
 
@@ -530,6 +645,7 @@ local function SaveSettings()
 			TracerTeamColor = State.ESP.TracerTeamColor,
 			Arrows = State.ESP.Arrows,
 			ArrowsTeamColor = State.ESP.ArrowsTeamColor,
+			Skeleton = State.ESP.Skeleton,
 		},
 		FlySpeed = State.Fly.Speed,
 		SpeedValue = State.Speed.Value,
@@ -591,7 +707,7 @@ local GameSettings = Settings.GameSettings
 
 
 local Camera = workspace.CurrentCamera
-workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+State.CameraConnection = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	local NewCamera = workspace.CurrentCamera
 	if NewCamera then
 		Camera = NewCamera
@@ -959,6 +1075,53 @@ end
 
 
 
+local SkeletonBones = {
+	{ "Head", "UpperTorso" },
+	{ "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" },
+	{ "LeftUpperArm", "LeftLowerArm" },
+	{ "LeftLowerArm", "LeftHand" },
+	{ "UpperTorso", "RightUpperArm" },
+	{ "RightUpperArm", "RightLowerArm" },
+	{ "RightLowerArm", "RightHand" },
+	{ "LowerTorso", "LeftUpperLeg" },
+	{ "LeftUpperLeg", "LeftLowerLeg" },
+	{ "LeftLowerLeg", "LeftFoot" },
+	{ "LowerTorso", "RightUpperLeg" },
+	{ "RightUpperLeg", "RightLowerLeg" },
+	{ "RightLowerLeg", "RightFoot" },
+	{ "HumanoidRootPart", "LowerTorso" },
+	{ "Head", "Torso" },
+	{ "Torso", "Left Arm" },
+	{ "Torso", "Right Arm" },
+	{ "Torso", "Left Leg" },
+	{ "Torso", "Right Leg" },
+}
+
+local SkeletonParts = {
+	"Head",
+	"UpperTorso",
+	"LowerTorso",
+	"Torso",
+	"HumanoidRootPart",
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"LeftHand",
+	"RightUpperArm",
+	"RightLowerArm",
+	"RightHand",
+	"LeftUpperLeg",
+	"LeftLowerLeg",
+	"LeftFoot",
+	"RightUpperLeg",
+	"RightLowerLeg",
+	"RightFoot",
+	"Left Arm",
+	"Right Arm",
+	"Left Leg",
+	"Right Leg",
+}
+
 local function ConnectESP()
 	if State.ESP.Connection then
 		return
@@ -996,6 +1159,8 @@ local function ConnectESP()
 						Box = Make("Square"),
 						Name = Make("Text"),
 						Info = Make("Text"),
+						HealthBar = Make("Square"),
+						HealthBarFill = Make("Square"),
 						Tracer = Make("Line"),
 						Arrow = Make("Triangle"),
 					}
@@ -1069,7 +1234,7 @@ local function ConnectESP()
 
 				if Objects.Name and Root and OnScreen then
 					Objects.Name.Text = Player.DisplayName
-					Objects.Name.Position = Vector2.new(RootPosition.X, if State.ESP.Distance or State.ESP.Health then BoxY - 43 else BoxY - 22)
+					Objects.Name.Position = Vector2.new(RootPosition.X, if State.ESP.Distance then BoxY - 43 else BoxY - 22)
 					Objects.Name.Size = 16
 					Objects.Name.Color = MainColor
 					Objects.Name.Center = true
@@ -1079,16 +1244,9 @@ local function ConnectESP()
 					Objects.Name.Visible = State.ESP.Enabled and State.ESP.Name and Alive and Root ~= nil and OnScreen
 				end
 
-				local ShowInfo = State.ESP.Enabled and Alive and Root ~= nil and OnScreen and (State.ESP.Distance or State.ESP.Health)
+				local ShowInfo = State.ESP.Enabled and Alive and Root ~= nil and OnScreen and State.ESP.Distance
 				if Objects.Info and ShowInfo then
-					local InfoText = ""
-					if State.ESP.Distance then
-						InfoText = InfoText .. `[{math.floor(Distance)}] `
-					end
-					if State.ESP.Health and Humanoid then
-						InfoText = InfoText .. `[{math.floor(Humanoid.Health)}/{math.floor(Humanoid.MaxHealth)}] [{math.floor(Humanoid.Health / math.max(Humanoid.MaxHealth, 1) * 100)}%]`
-					end
-					Objects.Info.Text = InfoText
+					Objects.Info.Text = `[{math.floor(Distance)}]`
 					Objects.Info.Position = Vector2.new(RootPosition.X, BoxY - 21)
 					Objects.Info.Size = 14
 					Objects.Info.Color = Color3.fromRGB(255, 255, 255)
@@ -1097,6 +1255,79 @@ local function ConnectESP()
 				end
 				if Objects.Info then
 					Objects.Info.Visible = ShowInfo
+				end
+
+				local ShowHealthBar = State.ESP.Enabled and State.ESP.Health and Alive and Root ~= nil and OnScreen and Humanoid ~= nil
+				local HealthFraction = if Humanoid then math.clamp(Humanoid.Health / math.max(Humanoid.MaxHealth, 1), 0, 1) else 0
+				if Objects.HealthBar and ShowHealthBar then
+					Objects.HealthBar.Position = Vector2.new(BoxX - 8, BoxY)
+					Objects.HealthBar.Size = Vector2.new(4, BoxHeight)
+					Objects.HealthBar.Color = Color3.fromRGB(0, 0, 0)
+					Objects.HealthBar.Filled = true
+					Objects.HealthBar.Transparency = 0.5
+				end
+				if Objects.HealthBar then
+					Objects.HealthBar.Visible = ShowHealthBar
+				end
+				if Objects.HealthBarFill and ShowHealthBar then
+					local FillHeight = BoxHeight * HealthFraction
+					Objects.HealthBarFill.Position = Vector2.new(BoxX - 8, BoxY + BoxHeight - FillHeight)
+					Objects.HealthBarFill.Size = Vector2.new(4, FillHeight)
+					Objects.HealthBarFill.Color = Color3.fromRGB(255, 0, 0):Lerp(Color3.fromRGB(0, 255, 0), HealthFraction)
+					Objects.HealthBarFill.Filled = true
+				end
+				if Objects.HealthBarFill then
+					Objects.HealthBarFill.Visible = ShowHealthBar
+				end
+
+				local ShowSkeleton = State.ESP.Enabled and State.ESP.Skeleton and Alive and Root ~= nil and OnScreen
+				if ShowSkeleton and not Objects.Skeleton1 and typeof(Drawing) == "table" then
+					for Index = 1, #SkeletonBones do
+						local OkLine, LineObject = pcall(Drawing.new, "Line")
+						if OkLine and LineObject then
+							LineObject.Transparency = 1
+							Objects[`Skeleton{Index}`] = LineObject
+						end
+					end
+				end
+
+				if ShowSkeleton then
+					local PartPositions = {}
+					for _, PartName in SkeletonParts do
+						local Part = Character and Character:FindFirstChild(PartName)
+						if Part and Part:IsA("BasePart") then
+							PartPositions[PartName] = Part.Position
+						end
+					end
+
+					for Index, Bone in SkeletonBones do
+						local Line = Objects[`Skeleton{Index}`]
+						if Line then
+							local First = PartPositions[Bone[1]]
+							local Second = PartPositions[Bone[2]]
+							local LineVisible = First ~= nil and Second ~= nil
+							if LineVisible then
+								LineVisible = (First - Camera.CFrame.Position):Dot(Camera.CFrame.LookVector) > 0
+									and (Second - Camera.CFrame.Position):Dot(Camera.CFrame.LookVector) > 0
+							end
+							if LineVisible then
+								local FirstPoint = Camera:WorldToViewportPoint(First)
+								local SecondPoint = Camera:WorldToViewportPoint(Second)
+								Line.From = Vector2.new(FirstPoint.X, FirstPoint.Y)
+								Line.To = Vector2.new(SecondPoint.X, SecondPoint.Y)
+								Line.Color = MainColor
+								Line.Thickness = 1
+							end
+							Line.Visible = LineVisible
+						end
+					end
+				else
+					for Index = 1, #SkeletonBones do
+						local Line = Objects[`Skeleton{Index}`]
+						if Line then
+							Line.Visible = false
+						end
+					end
 				end
 
 				if Objects.Tracer and Root and OnScreen then
@@ -1201,6 +1432,8 @@ local function CopyToClipboard(Text: string): boolean
 	return false
 end
 
+local CreatedLightingEffects = {} :: { [Instance]: boolean }
+
 local function SetSunRays(Enabled: boolean)
 	local Effect = Lighting:FindFirstChildOfClass("SunRaysEffect") :: SunRaysEffect?
 	if not Effect then
@@ -1210,6 +1443,7 @@ local function SetSunRays(Enabled: boolean)
 		end
 		Effect = Instance.new("SunRaysEffect")
 		Effect.Parent = Lighting
+		CreatedLightingEffects[Effect] = true
 	end
 
 	if State.Defaults.SunRaysIntensity == nil then
@@ -1223,6 +1457,12 @@ local function SetSunRays(Enabled: boolean)
 		Effect.Spread = 1
 		Effect.Enabled = true
 	else
+		if CreatedLightingEffects[Effect] then
+			CreatedLightingEffects[Effect] = nil
+			Effect:Destroy()
+			State.SunRays.Enabled = false
+			return
+		end
 		Effect.Intensity = State.Defaults.SunRaysIntensity :: number
 		Effect.Spread = State.Defaults.SunRaysSpread :: number
 		Effect.Enabled = State.Defaults.SunRaysEnabled :: boolean
@@ -1240,6 +1480,7 @@ local function SetBloom(Enabled: boolean)
 		end
 		Effect = Instance.new("BloomEffect")
 		Effect.Parent = Lighting
+		CreatedLightingEffects[Effect] = true
 	end
 
 	if State.Defaults.BloomIntensity == nil then
@@ -1255,6 +1496,12 @@ local function SetBloom(Enabled: boolean)
 		Effect.Threshold = 0.85
 		Effect.Enabled = true
 	else
+		if CreatedLightingEffects[Effect] then
+			CreatedLightingEffects[Effect] = nil
+			Effect:Destroy()
+			State.Bloom.Enabled = false
+			return
+		end
 		Effect.Intensity = State.Defaults.BloomIntensity :: number
 		Effect.Size = State.Defaults.BloomSize :: number
 		Effect.Threshold = State.Defaults.BloomThreshold :: number
@@ -1273,6 +1520,7 @@ local function SetDepth(Enabled: boolean)
 		end
 		Effect = Instance.new("DepthOfFieldEffect")
 		Effect.Parent = Lighting
+		CreatedLightingEffects[Effect] = true
 	end
 
 	if State.Defaults.DepthFarIntensity == nil then
@@ -1290,6 +1538,12 @@ local function SetDepth(Enabled: boolean)
 		Effect.NearIntensity = 0
 		Effect.Enabled = true
 	else
+		if CreatedLightingEffects[Effect] then
+			CreatedLightingEffects[Effect] = nil
+			Effect:Destroy()
+			State.Depth.Enabled = false
+			return
+		end
 		Effect.FarIntensity = State.Defaults.DepthFarIntensity :: number
 		Effect.FocusDistance = State.Defaults.DepthFocusDistance :: number
 		Effect.InFocusRadius = State.Defaults.DepthInFocusRadius :: number
@@ -1309,6 +1563,7 @@ local function SetLightingColor(Enabled: boolean)
 		end
 		Effect = Instance.new("ColorCorrectionEffect")
 		Effect.Parent = Lighting
+		CreatedLightingEffects[Effect] = true
 	end
 
 	if State.Defaults.ColorSaturation == nil then
@@ -1324,6 +1579,12 @@ local function SetLightingColor(Enabled: boolean)
 		Effect.TintColor = Color3.fromRGB(200, 200, 200)
 		Effect.Enabled = true
 	else
+		if CreatedLightingEffects[Effect] then
+			CreatedLightingEffects[Effect] = nil
+			Effect:Destroy()
+			State.LightingColor.Enabled = false
+			return
+		end
 		Effect.Saturation = State.Defaults.ColorSaturation :: number
 		Effect.Brightness = State.Defaults.ColorBrightness :: number
 		Effect.TintColor = State.Defaults.ColorTint :: Color3
@@ -1342,6 +1603,7 @@ local function SetBlur(Enabled: boolean)
 		end
 		Effect = Instance.new("BlurEffect")
 		Effect.Parent = Lighting
+		CreatedLightingEffects[Effect] = true
 	end
 
 	if State.Defaults.BlurSize == nil then
@@ -1353,6 +1615,12 @@ local function SetBlur(Enabled: boolean)
 		Effect.Size = 3
 		Effect.Enabled = true
 	else
+		if CreatedLightingEffects[Effect] then
+			CreatedLightingEffects[Effect] = nil
+			Effect:Destroy()
+			State.Blur.Enabled = false
+			return
+		end
 		Effect.Size = State.Defaults.BlurSize :: number
 		Effect.Enabled = State.Defaults.BlurEnabled :: boolean
 	end
@@ -1411,12 +1679,52 @@ local function RestoreNoclipConnections()
 	table.clear(State.Noclip.DisabledConnections)
 end
 
+local NoclipClasses = { "MeshPart", "Part", "BasePart" }
+
+local function InstallNoclipHook()
+	if State.Noclip.Hooked or typeof(hookmetamethod) ~= "function" then
+		return
+	end
+
+	local OkIndex = pcall(function()
+		local OldIndex
+		OldIndex = hookmetamethod(game, "__index", function(Self, Key)
+			if State.Noclip.Enabled and Key == "CanCollide" and Self:IsA("BasePart") and not (typeof(checkcaller) == "function" and checkcaller()) then
+				local Character = LocalPlayer.Character
+				if Character and Self:IsDescendantOf(Character) then
+					return false
+				end
+			end
+			return OldIndex(Self, Key)
+		end)
+		State.Noclip.OldIndex = OldIndex
+	end)
+	local OkNewIndex = pcall(function()
+		local OldNewIndex
+		OldNewIndex = hookmetamethod(game, "__newindex", function(Self, Key, Value)
+			if State.Noclip.Enabled and Value == true and (Key == "CanCollide" or Key == "CanQuery" or Key == "CanTouch") and Self:IsA("BasePart") then
+				local Character = LocalPlayer.Character
+				if Character and Self:IsDescendantOf(Character) then
+					return
+				end
+			end
+			return OldNewIndex(Self, Key, Value)
+		end)
+		State.Noclip.OldNewIndex = OldNewIndex
+	end)
+
+	if OkIndex or OkNewIndex then
+		State.Noclip.Hooked = true
+	end
+end
+
 local function EnableNoclip()
 	if State.Noclip.Enabled then
 		return
 	end
 
 	State.Noclip.Enabled = true
+	InstallNoclipHook()
 	DisableNoclipConnections()
 
 	local LastNoclipCharacter: Model? = nil
@@ -1431,8 +1739,14 @@ local function EnableNoclip()
 			DisableNoclipConnections()
 		end
 		for _, Part in Character:GetDescendants() do
-			if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
-				State.Noclip.Modified[Part] = true
+			if table.find(NoclipClasses, Part.ClassName) or Part:IsA("BasePart") then
+				if not State.Noclip.Modified[Part] then
+					State.Noclip.Modified[Part] = {
+						CanCollide = Part.CanCollide,
+						CanQuery = Part.CanQuery,
+						CanTouch = Part.CanTouch,
+					}
+				end
 				Part.CanCollide = false
 				Part.CanQuery = false
 				Part.CanTouch = false
@@ -1453,10 +1767,12 @@ local function DisableNoclip()
 	end
 	RestoreNoclipConnections()
 
-	for Part in State.Noclip.Modified do
-		Part.CanCollide = true
-		Part.CanQuery = true
-		Part.CanTouch = true
+	for Part, Original in State.Noclip.Modified do
+		if Part.Parent then
+			Part.CanCollide = Original.CanCollide
+			Part.CanQuery = Original.CanQuery
+			Part.CanTouch = Original.CanTouch
+		end
 	end
 	table.clear(State.Noclip.Modified)
 end
@@ -1640,6 +1956,9 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 			end
 			if typeof(Data.ESP.ArrowsTeamColor) == "boolean" then
 				State.ESP.ArrowsTeamColor = Data.ESP.ArrowsTeamColor
+			end
+			if typeof(Data.ESP.Skeleton) == "boolean" then
+				State.ESP.Skeleton = Data.ESP.Skeleton
 			end
 		end
 		if typeof(Data.FlySpeed) == "number" then
@@ -1831,6 +2150,65 @@ State.SkidWatch = Players.PlayerAdded:Connect(function(Player)
 	end
 end)
 
+local function PushLog(List: { string }, Player: Player)
+	table.insert(List, `@{Player.Name} ({Player.DisplayName}) {Player.UserId}`)
+	while #List > 20 do
+		table.remove(List, 1)
+	end
+end
+
+local function WatchPlayerDeaths(Player: Player)
+	local function HookHumanoid(Character: Model)
+		local Humanoid = Character:WaitForChild("Humanoid", 10) :: Humanoid?
+		if not Humanoid then
+			return
+		end
+
+		local Existing = State.LogDiedConnections[Player]
+		if Existing then
+			Existing:Disconnect()
+			State.LogDiedConnections[Player] = nil
+		end
+
+		State.LogDiedConnections[Player] = Humanoid.Died:Connect(function()
+			PushLog(State.Logs.Death, Player)
+		end)
+	end
+
+	State.LogCharacterConnections[Player] = Player.CharacterAdded:Connect(HookHumanoid)
+
+	local Character = Player.Character
+	if Character then
+		task.spawn(HookHumanoid, Character)
+	end
+end
+
+for _, Player in Players:GetPlayers() do
+	PushLog(State.Logs.Join, Player)
+	WatchPlayerDeaths(Player)
+end
+
+table.insert(State.LogWatchConnections, Players.PlayerAdded:Connect(function(Player)
+	PushLog(State.Logs.Join, Player)
+	WatchPlayerDeaths(Player)
+end))
+
+table.insert(State.LogWatchConnections, Players.PlayerRemoving:Connect(function(Player)
+	PushLog(State.Logs.Leave, Player)
+
+	local CharacterConnection = State.LogCharacterConnections[Player]
+	if CharacterConnection then
+		CharacterConnection:Disconnect()
+		State.LogCharacterConnections[Player] = nil
+	end
+
+	local DiedConnection = State.LogDiedConnections[Player]
+	if DiedConnection then
+		DiedConnection:Disconnect()
+		State.LogDiedConnections[Player] = nil
+	end
+end))
+
 
 local function HandleChat(Player: Instance?, Message: string, Source: string?)
 	if Player ~= LocalPlayer then
@@ -1861,7 +2239,7 @@ local function HandleChat(Player: Instance?, Message: string, Source: string?)
 	local Ok, Result = pcall(Centurion.execute_text, Command)
 
 	if not Ok then
-		Notify("Chat command failed", "Failed to execute command", "error")
+		Notify("Chat command failed", "Something went wrong. Please try again.", "error")
 	elseif Result.response then
 		if Result.response.message ~= "" then
 			Notify("Chat command", Result.response.message, if Result.response.success then "success" else "error")
@@ -1872,7 +2250,7 @@ local function HandleChat(Player: Instance?, Message: string, Source: string?)
 
 	if CenturionUI.Notify then
 		if not Ok then
-			CenturionUI.Notify("Failed to execute command", false, "Chat command")
+			CenturionUI.Notify("Something went wrong. Please try again.", false, "Chat command")
 		elseif Result.response then
 			if Result.response.message ~= "" then
 				CenturionUI.Notify(Result.response.message, Result.response.success, "Chat command")
@@ -1893,15 +2271,16 @@ local function RegisterCommand(Name, Definition)
 		local Packed = table.pack(...)
 		for i = 1, Packed.n do
 			local Arg = Packed[i]
-			if typeof(Arg) == "number" and Arg ~= Arg then
-				Ctx.error("NaN is not a valid value.")
+			if typeof(Arg) == "number" and (Arg ~= Arg or Arg == math.huge or Arg == -math.huge) then
+				Ctx.error("Please enter a valid number.")
 				return
 			end
 		end
 
 		local Ok, Result = pcall(Callback, Ctx, table.unpack(Packed, 1, Packed.n))
 		if not Ok then
-			Ctx.error(tostring(Result))
+			warn(Result)
+			Ctx.error("Something went wrong. Please try again.")
 			return
 		end
 		return Result
@@ -1910,7 +2289,7 @@ local function RegisterCommand(Name, Definition)
 end
 
 RegisterCommand("clear", {
-	description = "Clear",
+	description = "Clear the console",
 	callback = function()
 		CenturionUI.Clear()
 		return ""
@@ -1918,11 +2297,18 @@ RegisterCommand("clear", {
 })
 
 local function DestroyAll()
-	SaveSettings()
+	pcall(SaveSettings)
 	pcall(function()
 		if State.RespawnConnection then
 			State.RespawnConnection:Disconnect()
 			State.RespawnConnection = nil
+		end
+	end)
+
+	pcall(function()
+		if State.CameraConnection then
+			State.CameraConnection:Disconnect()
+			State.CameraConnection = nil
 		end
 	end)
 
@@ -1937,13 +2323,27 @@ local function DestroyAll()
 				Connection:Enable()
 			end
 			table.clear(State.Noclip.DisabledConnections)
-			for Part in State.Noclip.Modified do
-				Part.CanCollide = true
-				Part.CanQuery = true
-				Part.CanTouch = true
+			for Part, Original in State.Noclip.Modified do
+				if Part.Parent then
+					Part.CanCollide = Original.CanCollide
+					Part.CanQuery = Original.CanQuery
+					Part.CanTouch = Original.CanTouch
+				end
 			end
 			table.clear(State.Noclip.Modified)
 		end
+
+		if typeof(hookmetamethod) == "function" then
+			if State.Noclip.OldIndex then
+				hookmetamethod(game, "__index", State.Noclip.OldIndex)
+				State.Noclip.OldIndex = nil
+			end
+			if State.Noclip.OldNewIndex then
+				hookmetamethod(game, "__newindex", State.Noclip.OldNewIndex)
+				State.Noclip.OldNewIndex = nil
+			end
+		end
+		State.Noclip.Hooked = false
 	end)
 
 	pcall(function()
@@ -1959,31 +2359,27 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
-		if State.View.Target then
-			State.View.Target = nil
-			if State.View.Connection then
-				State.View.Connection:Disconnect()
-				State.View.Connection = nil
-			end
-			if State.View.OwnConnection then
-				State.View.OwnConnection:Disconnect()
-				State.View.OwnConnection = nil
-			end
-			if State.View.RemovingConnection then
-				State.View.RemovingConnection:Disconnect()
-				State.View.RemovingConnection = nil
-			end
+		local WasViewing = State.View.Target ~= nil
+		State.View.Target = nil
+		if State.View.Connection then
+			State.View.Connection:Disconnect()
+			State.View.Connection = nil
+		end
+		if State.View.OwnConnection then
+			State.View.OwnConnection:Disconnect()
+			State.View.OwnConnection = nil
+		end
+		if State.View.RemovingConnection then
+			State.View.RemovingConnection:Disconnect()
+			State.View.RemovingConnection = nil
+		end
+		if WasViewing then
 			local Camera = workspace.CurrentCamera
 			if Camera then
-				local SavedSubject = State.Defaults.CameraSubject
-				if SavedSubject and SavedSubject.Parent then
-					Camera.CameraSubject = SavedSubject
-				else
-					local Character = LocalPlayer.Character
-					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-					if Humanoid then
-						Camera.CameraSubject = Humanoid
-					end
+				local Character = LocalPlayer.Character
+				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+				if Humanoid then
+					Camera.CameraSubject = Humanoid
 				end
 				Camera.CameraType = State.Defaults.CameraType or Enum.CameraType.Custom
 			end
@@ -2087,14 +2483,39 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		for _, Connection in State.LogWatchConnections do
+			Connection:Disconnect()
+		end
+		table.clear(State.LogWatchConnections)
+
+		for _, Connection in State.LogCharacterConnections do
+			Connection:Disconnect()
+		end
+		table.clear(State.LogCharacterConnections)
+
+		for _, Connection in State.LogDiedConnections do
+			Connection:Disconnect()
+		end
+		table.clear(State.LogDiedConnections)
+	end)
+
+	pcall(function()
 		if State.FullBright.Enabled then
 			State.FullBright.Enabled = false
 			if State.Defaults.Brightness ~= nil then
 				Lighting.Brightness = State.Defaults.Brightness
-				Lighting.FogEnd = State.Defaults.FogEnd :: number
-				Lighting.Ambient = State.Defaults.Ambient :: Color3
-				Lighting.OutdoorAmbient = State.Defaults.OutdoorAmbient :: Color3
-				Lighting.GlobalShadows = State.Defaults.GlobalShadows :: boolean
+			end
+			if State.Defaults.FogEnd ~= nil then
+				Lighting.FogEnd = State.Defaults.FogEnd
+			end
+			if State.Defaults.Ambient ~= nil then
+				Lighting.Ambient = State.Defaults.Ambient
+			end
+			if State.Defaults.OutdoorAmbient ~= nil then
+				Lighting.OutdoorAmbient = State.Defaults.OutdoorAmbient
+			end
+			if State.Defaults.GlobalShadows ~= nil then
+				Lighting.GlobalShadows = State.Defaults.GlobalShadows
 			end
 		end
 	end)
@@ -2130,8 +2551,21 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		for Effect in CreatedLightingEffects do
+			if Effect.Parent then
+				Effect:Destroy()
+			end
+		end
+		table.clear(CreatedLightingEffects)
+	end)
+
+	pcall(function()
 		if State.LightingTime.Enabled then
 			SetLightingTime(false)
+		end
+		if State.LightingTime.Connection then
+			State.LightingTime.Connection:Disconnect()
+			State.LightingTime.Connection = nil
 		end
 	end)
 
@@ -2164,6 +2598,58 @@ local function DestroyAll()
 				State.InfJump.Connection = nil
 			end
 		end
+	end)
+
+	pcall(function()
+		if State.NoSit.Enabled then
+			State.NoSit.Enabled = false
+			if State.NoSit.Connection then
+				State.NoSit.Connection:Disconnect()
+				State.NoSit.Connection = nil
+			end
+
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+			end
+		end
+	end)
+
+	pcall(function()
+		if State.NoVoid.Enabled then
+			State.NoVoid.Enabled = false
+			if State.NoVoid.Connection then
+				State.NoVoid.Connection:Disconnect()
+				State.NoVoid.Connection = nil
+			end
+		end
+	end)
+
+	pcall(function()
+		if State.ClickTP.Enabled then
+			State.ClickTP.Enabled = false
+			if State.ClickTP.Connection then
+				State.ClickTP.Connection:Disconnect()
+				State.ClickTP.Connection = nil
+			end
+		end
+	end)
+
+	pcall(function()
+		if State.SpinBot.Connection then
+			State.SpinBot.Connection:Disconnect()
+			State.SpinBot.Connection = nil
+		end
+		State.SpinBot.Speed = 0
+	end)
+
+	pcall(function()
+		if State.BindConnection then
+			State.BindConnection:Disconnect()
+			State.BindConnection = nil
+		end
+		table.clear(State.Binds)
 	end)
 
 	pcall(function()
@@ -2263,6 +2749,10 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		RunService:UnbindFromRenderStep("Freecam")
+	end)
+
+	pcall(function()
 		if State.Fling.Target then
 			State.Fling.Target = nil
 			State.Fling.Thread = nil
@@ -2282,16 +2772,9 @@ local function DestroyAll()
 			State.Fling.OriginalPart = nil
 			State.Fling.ReturnCFrame = nil
 		end
+	end)
 
-		if State.OwnershipDebug.Enabled then
-			State.OwnershipDebug.Enabled = false
-			State.OwnershipDebug.WasOwned = false
-			if State.OwnershipDebug.Connection then
-				State.OwnershipDebug.Connection:Disconnect()
-				State.OwnershipDebug.Connection = nil
-			end
-		end
-
+	pcall(function()
 		if State.Float.Enabled then
 			State.Float.Enabled = false
 			if State.Float.Connection then
@@ -2299,22 +2782,26 @@ local function DestroyAll()
 				State.Float.Connection = nil
 			end
 		end
+	end)
 
+	pcall(function()
 		if State.AntiFling.Enabled then
 			State.AntiFling.Enabled = false
-			if State.AntiFling.Connection then
 			if State.AntiFling.PreConnection then
 				State.AntiFling.PreConnection:Disconnect()
 				State.AntiFling.PreConnection = nil
 			end
+			if State.AntiFling.Connection then
 				State.AntiFling.Connection:Disconnect()
 				State.AntiFling.Connection = nil
-				State.AntiFling.LastSafe = nil
-				State.AntiFling.LastSafeRotation = nil
-				State.AntiFling.NoclipForced = false
 			end
+			State.AntiFling.LastSafe = nil
+			State.AntiFling.LastSafeRotation = nil
+			State.AntiFling.NoclipForced = false
 		end
+	end)
 
+	pcall(function()
 		if State.Speed.Enabled then
 			State.Speed.Enabled = false
 			if State.Speed.Connection then
@@ -2322,7 +2809,9 @@ local function DestroyAll()
 				State.Speed.Connection = nil
 			end
 		end
+	end)
 
+	pcall(function()
 		if CenturionUI.Unmount then
 			CenturionUI.Unmount()
 		else
@@ -2389,8 +2878,12 @@ local function DestroyAll()
 	end)
 end
 
+if typeof(getgenv) == "function" then
+	getgenv().__centurion_loader_destroy = DestroyAll
+end
+
 RegisterCommand("destroy", {
-	description = "Unload",
+	description = "Unload the script",
 	callback = function()
 		DestroyAll()
 		return "Centurion unloaded."
@@ -2398,11 +2891,19 @@ RegisterCommand("destroy", {
 })
 
 RegisterCommand("dex", {
-	description = "Dex",
+	description = "Open the Dex explorer",
 	callback = function(Ctx)
-		local Chunk, Err = loadstring(game:HttpGet("https://github.com/AZYsGithub/DexPlusPlus/releases/download/stable-3.0/out.lua"))
+		local Downloaded, Source = pcall(function()
+			return game:HttpGet("https://github.com/AZYsGithub/DexPlusPlus/releases/download/stable-3.0/out.lua")
+		end)
+		if not Downloaded then
+			Ctx.error("Could not download Dex. Please check your connection and try again.")
+			return
+		end
+
+		local Chunk = loadstring(Source)
 		if not Chunk then
-			Ctx.error(tostring(Err))
+			Ctx.error("Failed to load Dex. Please try again.")
 			return
 		end
 		task.spawn(Chunk)
@@ -2411,33 +2912,57 @@ RegisterCommand("dex", {
 })
 
 RegisterCommand("cobalt", {
-	description = "Cobalt",
+	description = "Open the Cobalt explorer",
 	callback = function(Ctx)
-		local Chunk, Err = loadstring(game:HttpGet("https://gitlab.com/upio/cobalt/-/releases/permalink/latest/downloads/Cobalt.luau"))
-		if not Chunk then
-			Ctx.error(tostring(Err))
+		local Downloaded, Source = pcall(function()
+			return game:HttpGet("https://gitlab.com/upio/cobalt/-/releases/permalink/latest/downloads/Cobalt.luau")
+		end)
+		if not Downloaded then
+			Ctx.error("Could not download Cobalt. Please check your connection and try again.")
 			return
 		end
-		Chunk()
+
+		local Chunk = loadstring(Source)
+		if not Chunk then
+			Ctx.error("Failed to load Cobalt. Please try again.")
+			return
+		end
+		local Ran = pcall(Chunk)
+		if not Ran then
+			Ctx.error("Failed to start Cobalt. Please try again.")
+			return
+		end
 		return "Cobalt loading..."
 	end,
 })
 
 RegisterCommand("iy", {
-	description = "Infinite Yield",
+	description = "Open Infinite Yield",
 	callback = function(Ctx)
-		local Chunk, Err = loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))
-		if not Chunk then
-			Ctx.error(tostring(Err))
+		local Downloaded, Source = pcall(function()
+			return game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
+		end)
+		if not Downloaded then
+			Ctx.error("Could not download Infinite Yield. Please check your connection and try again.")
 			return
 		end
-		Chunk()
+
+		local Chunk = loadstring(Source)
+		if not Chunk then
+			Ctx.error("Failed to load Infinite Yield. Please try again.")
+			return
+		end
+		local Ran = pcall(Chunk)
+		if not Ran then
+			Ctx.error("Failed to start Infinite Yield. Please try again.")
+			return
+		end
 		return "Infinite Yield loading..."
 	end,
 })
 
 RegisterCommand("noclip", {
-	description = "Noclip",
+	description = "Walk through walls",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -2447,10 +2972,10 @@ RegisterCommand("noclip", {
 		if Target ~= State.Noclip.Enabled then
 			if not Target then
 				if State.AntiFling.Enabled then
-					Ctx.error("Noclip is forced on by AntiFling.")
+					Ctx.error("Noclip is on because AntiFling needs it. Please turn off AntiFling first.")
 					return
 				elseif State.Fly.Enabled then
-					Ctx.error("Noclip is forced on by Fly.")
+					Ctx.error("Noclip is on because Fly needs it. Please turn off Fly first.")
 					return
 				end
 			end
@@ -2467,7 +2992,7 @@ RegisterCommand("noclip", {
 })
 
 RegisterCommand("follow", {
-	description = "Follow",
+	description = "Follow a player",
 	arguments = function()
 		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
@@ -2490,7 +3015,7 @@ RegisterCommand("follow", {
 			State.Follow.Connection = nil
 		end
 		if Target == LocalPlayer then
-			Ctx.error("You can't follow yourself.")
+			Ctx.error("You cannot follow yourself.")
 			return
 		end
 
@@ -2534,14 +3059,14 @@ RegisterCommand("follow", {
 })
 
 RegisterCommand("view", {
-	description = "Spectate",
+	description = "Watch a player",
 	arguments = function()
 		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
 	callback = function(Ctx, Target)
 		local Camera = workspace.CurrentCamera
 		if not Camera then
-			Ctx.error("No camera found.")
+			Ctx.error("No camera found. Please try again.")
 			return
 		end
 
@@ -2551,19 +3076,18 @@ RegisterCommand("view", {
 				State.View.Connection:Disconnect()
 				State.View.Connection = nil
 			end
+			if State.View.OwnConnection then
+				State.View.OwnConnection:Disconnect()
+				State.View.OwnConnection = nil
+			end
 			if State.View.RemovingConnection then
 				State.View.RemovingConnection:Disconnect()
 				State.View.RemovingConnection = nil
 			end
-			local SavedSubject = State.Defaults.CameraSubject
-			if SavedSubject and SavedSubject.Parent then
-				Camera.CameraSubject = SavedSubject
-			else
-				local Character = LocalPlayer.Character
-				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-				if Humanoid then
-					Camera.CameraSubject = Humanoid
-				end
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Camera.CameraSubject = Humanoid
 			end
 			local RestoredType = State.Defaults.CameraType
 			Camera.CameraType = if RestoredType == nil or RestoredType == Enum.CameraType.Scriptable then Enum.CameraType.Custom else RestoredType
@@ -2582,10 +3106,9 @@ RegisterCommand("view", {
 			State.View.RemovingConnection:Disconnect()
 			State.View.RemovingConnection = nil
 		end
-		if State.Defaults.CameraSubject == nil then
-			State.Defaults.CameraSubject = Camera.CameraSubject
-			SaveSettings()
+		if State.Defaults.CameraType == nil then
 			State.Defaults.CameraType = Camera.CameraType
+			SaveSettings()
 		end
 		State.View.Target = Target
 
@@ -2600,49 +3123,31 @@ RegisterCommand("view", {
 			if not Camera then
 				return
 			end
-			local NewHumanoid = NewCharacter:WaitForChild("Humanoid", 5)
-			if NewHumanoid then
-				Camera.CameraSubject = NewHumanoid
+			local NewHumanoid = NewCharacter:WaitForChild("Humanoid", 10)
+			if NewHumanoid and State.View.Target == Target then
+				local CurrentCharacter = Target.Character
+				local CurrentHumanoid = CurrentCharacter and CurrentCharacter:FindFirstChildOfClass("Humanoid")
+				if CurrentHumanoid then
+					Camera.CameraSubject = CurrentHumanoid
+				end
 			end
 		end)
 
-		State.View.OwnConnection = LocalPlayer.CharacterAdded:Connect(function(NewCharacter)
-			task.defer(function()
-				local Camera = workspace.CurrentCamera
-				if not Camera then
-					return
-				end
-				if State.View.Target == nil then
-					local NewHumanoid = NewCharacter:WaitForChild("Humanoid", 5)
-					local SavedSubject = State.Defaults.CameraSubject
-					if SavedSubject and SavedSubject.Parent then
-						Camera.CameraSubject = SavedSubject
-					elseif NewHumanoid then
-						Camera.CameraSubject = NewHumanoid
-					end
-					local RestoredType = State.Defaults.CameraType
-					Camera.CameraType = if RestoredType == nil or RestoredType == Enum.CameraType.Scriptable then Enum.CameraType.Custom else RestoredType
-					if State.View.OwnConnection then
-						State.View.OwnConnection:Disconnect()
-						State.View.OwnConnection = nil
-					end
-					return
-				end
+		State.View.OwnConnection = RunService.Heartbeat:Connect(function()
+			if State.View.Target ~= Target then
+				return
+			end
 
-				local OwnHumanoid = NewCharacter:WaitForChild("Humanoid", 10)
-				if not OwnHumanoid then
-					return
-				end
+			local Camera = workspace.CurrentCamera
+			if not Camera then
+				return
+			end
 
-				if State.View.Target ~= Target then
-					return
-				end
-				local CurrentTargetCharacter = Target.Character
-				local CurrentTargetHumanoid = CurrentTargetCharacter and CurrentTargetCharacter:FindFirstChildOfClass("Humanoid")
-				if CurrentTargetHumanoid then
-					Camera.CameraSubject = CurrentTargetHumanoid
-				end
-			end)
+			local TargetCharacter = Target.Character
+			local TargetHumanoid = TargetCharacter and TargetCharacter:FindFirstChildOfClass("Humanoid")
+			if TargetHumanoid and Camera.CameraSubject ~= TargetHumanoid then
+				Camera.CameraSubject = TargetHumanoid
+			end
 		end)
 
 		State.View.RemovingConnection = Players.PlayerRemoving:Connect(function(Player)
@@ -2659,19 +3164,18 @@ RegisterCommand("view", {
 				State.View.Connection:Disconnect()
 				State.View.Connection = nil
 			end
+			if State.View.OwnConnection then
+				State.View.OwnConnection:Disconnect()
+				State.View.OwnConnection = nil
+			end
 			if State.View.RemovingConnection then
 				State.View.RemovingConnection:Disconnect()
 				State.View.RemovingConnection = nil
 			end
-			local SavedSubject = State.Defaults.CameraSubject
-			if SavedSubject and SavedSubject.Parent then
-				Camera.CameraSubject = SavedSubject
-			else
-				local Character = LocalPlayer.Character
-				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-				if Humanoid then
-					Camera.CameraSubject = Humanoid
-				end
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Camera.CameraSubject = Humanoid
 			end
 			local RestoredType = State.Defaults.CameraType
 			Camera.CameraType = if RestoredType == nil or RestoredType == Enum.CameraType.Scriptable then Enum.CameraType.Custom else RestoredType
@@ -2682,15 +3186,15 @@ RegisterCommand("view", {
 })
 
 RegisterCommand("hipheight", {
-	description = "HipHeight",
+	description = "Change hip height",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("value", "A number, or off"))
+		return Centurion.optional(Centurion.args.string("value", "Number, or off"))
 	end,
 	callback = function(Ctx, Value)
 		local Character = LocalPlayer.Character
 		local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 		if not Humanoid then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 
@@ -2707,7 +3211,7 @@ RegisterCommand("hipheight", {
 
 		local Amount = tonumber(Value)
 		if Amount == nil or Amount ~= Amount or Amount == math.huge or Amount == -math.huge then
-			Ctx.error("HipHeight must be a number or off.")
+			Ctx.error("Please enter a number, or 'off' to reset.")
 			return
 		end
 
@@ -2718,15 +3222,15 @@ RegisterCommand("hipheight", {
 })
 
 RegisterCommand("walkspeed", {
-	description = "WalkSpeed",
+	description = "Change walk speed",
 	arguments = function()
-		return Centurion.optional(Centurion.args.number("speed", "Walk speed to set"))
+		return Centurion.optional(Centurion.args.number("speed", "Walk speed"))
 	end,
 	callback = function(Ctx, Speed)
 		local Character = LocalPlayer.Character
 		local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 		if not Humanoid then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 
@@ -2745,8 +3249,48 @@ RegisterCommand("walkspeed", {
 	end,
 })
 
+RegisterCommand("jump", {
+	description = "Jump power",
+	arguments = function()
+		return Centurion.optional(Centurion.args.string("value", "Number or reset"))
+	end,
+	callback = function(Ctx, Value)
+		local Character = LocalPlayer.Character
+		local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+		if not Humanoid then
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
+			return
+		end
+
+		if State.Defaults.JumpPower == nil then
+			State.Defaults.JumpPower = Humanoid.JumpPower
+			State.Defaults.JumpHeight = Humanoid.JumpHeight
+			State.Defaults.UseJumpPower = Humanoid.UseJumpPower
+		end
+
+		if Value == nil or Value:lower() == "reset" or Value:lower() == "off" then
+			State.Jump.Value = nil
+			Humanoid.UseJumpPower = State.Defaults.UseJumpPower :: boolean
+			Humanoid.JumpPower = State.Defaults.JumpPower :: number
+			Humanoid.JumpHeight = State.Defaults.JumpHeight :: number
+			return "Jump reset"
+		end
+
+		local Amount = tonumber(Value)
+		if Amount == nil or Amount ~= Amount or Amount == math.huge or Amount == -math.huge or Amount <= 0 then
+			Ctx.error("Please enter a number above 0, or 'reset' to reset it.")
+			return
+		end
+
+		State.Jump.Value = Amount
+		Humanoid.UseJumpPower = true
+		Humanoid.JumpPower = Amount
+		return `Jump power set to {Amount}`
+	end,
+})
+
 RegisterCommand("glue", {
-	description = "Glue",
+	description = "Stick to a player",
 	arguments = function()
 		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
@@ -2961,7 +3505,7 @@ RegisterCommand("glue", {
 })
 
 RegisterCommand("fly", {
-	description = "Fly",
+	description = "Fly around",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off")),
 			Centurion.optional(Centurion.args.number("speed", "Fly speed"))
@@ -3088,15 +3632,15 @@ RegisterCommand("fly", {
 })
 
 RegisterCommand("walkfling", {
-	description = "WalkFling",
+	description = "Fling players on contact",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off")),
-			Centurion.optional(Centurion.args.number("strength", "Fling strength percent (default 100)"))
+			Centurion.optional(Centurion.args.number("strength", "Strength (default 100)"))
 	end,
 	callback = function(Ctx, Value, Strength)
 		if Strength then
 			if Strength <= 0 then
-				Ctx.error("Strength must be above 0.")
+				Ctx.error("Strength must be greater than 0.")
 				return
 			end
 			State.WalkFling.Strength = math.min(Strength, 1000)
@@ -3148,7 +3692,7 @@ RegisterCommand("walkfling", {
 })
 
 RegisterCommand("crash", {
-	description = "Crash",
+	description = "Crash the game",
 	callback = function()
 		task.delay(0.5, function()
 			while true do
@@ -3160,7 +3704,7 @@ RegisterCommand("crash", {
 })
 
 RegisterCommand("rejoin", {
-	description = "Rejoin",
+	description = "Rejoin this server",
 	callback = function()
 		QueueOnTeleport()
 		if game.JobId ~= "" then
@@ -3173,7 +3717,7 @@ RegisterCommand("rejoin", {
 })
 
 RegisterCommand("serverhop", {
-	description = "Server hop",
+	description = "Join a different server",
 	callback = function(Ctx)
 
 		QueueOnTeleport()
@@ -3203,7 +3747,7 @@ RegisterCommand("serverhop", {
 })
 
 RegisterCommand("autorejoin", {
-	description = "AutoRejoin",
+	description = "Rejoin if kicked",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3224,15 +3768,19 @@ RegisterCommand("autorejoin", {
 })
 
 RegisterCommand({ "tp", "to" }, {
-	description = "Teleport",
+	description = "Teleport to a player or position",
 	arguments = function()
-		return Centurion.args.string("target", "Player name, or a saved teleport name")
+		return Centurion.optional(Centurion.args.string("target", "Player or saved position"))
 	end,
 	callback = function(Ctx, TargetName)
+		if not TargetName or TargetName:match("^%s*$") then
+			Ctx.error(`Please say where to teleport. Example: {State.Prefix}tp playername`)
+			return
+		end
 		local Character = LocalPlayer.Character
 		local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not Root then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 
@@ -3261,7 +3809,7 @@ RegisterCommand({ "tp", "to" }, {
 		local TargetCharacter = Target.Character
 		local TargetRoot = TargetCharacter and TargetCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not TargetRoot then
-			Ctx.error(`{Target.Name} has no character.`)
+			Ctx.error(`{Target.Name} has no character right now. Please try again in a moment.`)
 			return
 		end
 
@@ -3271,13 +3819,14 @@ RegisterCommand({ "tp", "to" }, {
 })
 
 RegisterCommand("copyuser", {
-	description = "Copy username",
+	description = "Copy a player's username",
 	arguments = function()
-		return Centurion.args.fuzzy_player("target", "Player")
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
 	callback = function(Ctx, Target)
+		Target = Target or LocalPlayer
 		if not CopyToClipboard(Target.Name) then
-			Ctx.error("setclipboard is not available in this environment.")
+			Ctx.error("Copying to the clipboard is not supported by your executor.")
 			return
 		end
 
@@ -3286,15 +3835,16 @@ RegisterCommand("copyuser", {
 })
 
 RegisterCommand("copyid", {
-	description = "Copy UserId",
+	description = "Copy a player's UserId",
 	arguments = function()
-		return Centurion.args.fuzzy_player("target", "Player")
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
 	callback = function(Ctx, Target)
+		Target = Target or LocalPlayer
 		local Copied = tostring(Target.UserId)
 
 		if not CopyToClipboard(Copied) then
-			Ctx.error("setclipboard is not available in this environment.")
+			Ctx.error("Copying to the clipboard is not supported by your executor.")
 			return
 		end
 
@@ -3303,7 +3853,7 @@ RegisterCommand("copyid", {
 })
 
 RegisterCommand("copyjoin", {
-	description = "Copy join script",
+	description = "Copy a join script",
 	arguments = function()
 		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
 	end,
@@ -3316,7 +3866,7 @@ RegisterCommand("copyjoin", {
 		end
 
 		if not CopyToClipboard(Script) then
-			Ctx.error("setclipboard is not available in this environment.")
+			Ctx.error("Copying to the clipboard is not supported by your executor.")
 			return
 		end
 
@@ -3325,20 +3875,21 @@ RegisterCommand("copyjoin", {
 })
 
 RegisterCommand("savetp", {
-	description = "Save teleport",
+	description = "Save this position",
 	arguments = function()
-		return Centurion.args.string("name", "Name for this teleport")
+		return Centurion.optional(Centurion.args.string("name", "Name"))
 	end,
 	callback = function(Ctx, Name)
-		if Name:match("^%s*$") then
-			Ctx.error("Name cannot be blank.")
+		if not Name or Name:match("^%s*$") then
+			Ctx.error(`Please give the teleport a name. Example: {State.Prefix}savetp base`)
 			return
 		end
+		Name = Name:match("^%s*(.-)%s*$") or Name
 
 		local Character = LocalPlayer.Character
 		local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not Root then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 
@@ -3350,19 +3901,23 @@ RegisterCommand("savetp", {
 			end
 			State.SavedTPsAll[State.SavedTPsPlace] = State.SavedTPs
 			writefile("Centurion/SavedTPs.json", HttpService:JSONEncode(State.SavedTPsAll))
-			return `Saved teleport {Name} to Centurion/SavedTPs.json`
+			return `Saved teleport '{Name}'`
 		end
 
-		return `Saved teleport {Name} (In memory only, No file functions)`
+		return `Saved teleport '{Name}'`
 	end,
 })
 
 RegisterCommand("removetp", {
-	description = "Remove teleport",
+	description = "Delete a saved position",
 	arguments = function()
-		return Centurion.args.string("name", "Name of the teleport to remove")
+		return Centurion.optional(Centurion.args.string("name", "Name"))
 	end,
 	callback = function(Ctx, Name)
+		if not Name or Name:match("^%s*$") then
+			Ctx.error(`Please give the name of a saved teleport. Example: {State.Prefix}removetp base`)
+			return
+		end
 		local Found: string? = nil
 		for SavedName in State.SavedTPs do
 			if SavedName == Name or SavedName:lower() == Name:lower() then
@@ -3372,7 +3927,16 @@ RegisterCommand("removetp", {
 		end
 
 		if not Found then
-			Ctx.error(`No saved teleport named '{Name}'.`)
+			local SavedNames = {}
+			for SavedName in State.SavedTPs do
+				table.insert(SavedNames, SavedName)
+			end
+			if #SavedNames > 0 then
+				table.sort(SavedNames)
+				Ctx.error(`No saved teleport named '{Name}'. Saved teleports: {table.concat(SavedNames, ", ")}`)
+			else
+				Ctx.error(`No saved teleport named '{Name}'. You have no saved teleports.`)
+			end
 			return
 		end
 
@@ -3384,40 +3948,49 @@ RegisterCommand("removetp", {
 			end
 			State.SavedTPsAll[State.SavedTPsPlace] = State.SavedTPs
 			writefile("Centurion/SavedTPs.json", HttpService:JSONEncode(State.SavedTPsAll))
-			return `Removed teleport {Found} from Centurion/SavedTPs.json`
+			return `Removed teleport '{Found}'`
 		end
 
-		return `Removed teleport {Found} (In memory only, No file functions)`
+		return `Removed teleport '{Found}'`
+	end,
+})
+
+RegisterCommand("listtps", {
+	description = "List saved teleports",
+	callback = function()
+		local Names = {}
+		for Name in State.SavedTPs do
+			table.insert(Names, Name)
+		end
+
+		if #Names == 0 then
+			return "No saved teleports."
+		end
+
+		table.sort(Names)
+		return `Saved teleports ({#Names}):\n` .. table.concat(Names, ", ")
 	end,
 })
 
 RegisterCommand("addskid", {
-	description = "Add skid",
+	description = "Add to the skid list",
 	arguments = function()
-		return Centurion.args.string("target", "Player name or UserId"),
-			Centurion.rest(Centurion.args.string("reason", "Why they are on the list"))
+		return Centurion.optional(Centurion.args.player("target", "Player")),
+			Centurion.optional(Centurion.rest(Centurion.args.string("reason", "Reason")))
 	end,
-	callback = function(Ctx, TargetText, Reason)
-		Reason = table.concat(Reason, " ")
-
-		local UserId: number? = nil
-		local UserName = TargetText
-
-		local Numeric = TargetText:match("^#?(%d+)$")
-		if Numeric then
-			UserId = tonumber(Numeric)
-			UserName = Players:GetNameFromUserIdAsync(UserId :: number)
-		else
-			local Result = Centurion.transform_arg(Ctx.executor, PlayerArg :: any, TargetText)
-			if Result.success then
-				local Target = Result.value :: Player
-				UserId = Target.UserId
-				UserName = Target.Name
-			else
-				UserId = Players:GetUserIdFromNameAsync(Players, TargetText)
-				UserName = Players:GetNameFromUserIdAsync(Players, UserId :: number)
-			end
+	callback = function(Ctx, Target, Reason)
+		if not Target then
+			Ctx.error(`Please give a player in this server. Example: {State.Prefix}addskid playername reason`)
+			return
 		end
+
+		Reason = table.concat(Reason or {}, " ")
+		if Reason:match("^%s*$") then
+			Reason = "No reason given"
+		end
+
+		local UserId = Target.UserId
+		local UserName = Target.Name
 
 		local Existed = State.Skids[tostring(UserId :: number)] ~= nil
 		State.Skids[tostring(UserId :: number)] = {
@@ -3447,11 +4020,16 @@ RegisterCommand("addskid", {
 })
 
 RegisterCommand("removeskid", {
-	description = "Remove skid",
+	description = "Remove from the skid list",
 	arguments = function()
-		return Centurion.args.string("target", "Player name or UserId")
+		return Centurion.optional(Centurion.args.string("target", "Player name or UserId"))
 	end,
 	callback = function(Ctx, TargetText)
+		if not TargetText or TargetText:match("^%s*$") then
+			Ctx.error(`Please give a player name or UserId. Example: {State.Prefix}removeskid playername`)
+			return
+		end
+
 		local UserId: number? = nil
 		local UserName = TargetText
 
@@ -3465,13 +4043,20 @@ RegisterCommand("removeskid", {
 				UserId = Target.UserId
 				UserName = Target.Name
 			else
-				UserId = Players:GetUserIdFromNameAsync(Players, TargetText)
+				local IdOk, ResolvedId = pcall(function()
+					return Players:GetUserIdFromNameAsync(TargetText)
+				end)
+				if not IdOk then
+					Ctx.error(`Player '{TargetText}' was not found. Please check the spelling and try again.`)
+					return
+				end
+				UserId = ResolvedId
 			end
 		end
 
 		local Key = tostring(UserId :: number)
 		if not State.Skids[Key] then
-			Ctx.error(`{UserName} ({UserId :: number}) is not on the skid list.`)
+			Ctx.error(`{UserName} is not on the skid list.`)
 			return
 		end
 
@@ -3489,7 +4074,7 @@ RegisterCommand("removeskid", {
 })
 
 RegisterCommand("lighting fullbright", {
-	description = "Fullbright",
+	description = "Fullbright lighting",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3529,7 +4114,7 @@ RegisterCommand("lighting fullbright", {
 })
 
 RegisterCommand("lighting sunrays", {
-	description = "SunRays",
+	description = "Sun rays effect",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3546,7 +4131,7 @@ RegisterCommand("lighting sunrays", {
 })
 
 RegisterCommand("lighting bloom", {
-	description = "Bloom",
+	description = "Bloom effect",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3563,7 +4148,7 @@ RegisterCommand("lighting bloom", {
 })
 
 RegisterCommand("lighting depth", {
-	description = "Depth",
+	description = "Depth of field",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3580,7 +4165,7 @@ RegisterCommand("lighting depth", {
 })
 
 RegisterCommand("lighting color", {
-	description = "Color",
+	description = "Color correction",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3597,7 +4182,7 @@ RegisterCommand("lighting color", {
 })
 
 RegisterCommand("lighting blur", {
-	description = "Blur",
+	description = "Blur effect",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3665,9 +4250,9 @@ local function ParseClockTime(Text: string): number?
 end
 
 RegisterCommand("lighting time", {
-	description = "ClockTime",
+	description = "Set the time of day",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("value", "Time e.g. 14:30, 2:30pm, or off"))
+		return Centurion.optional(Centurion.args.string("value", "Time or off, e.g. 14:30"))
 	end,
 	callback = function(Ctx, Value)
 		if Value == nil or Value:lower() == "off" then
@@ -3680,7 +4265,7 @@ RegisterCommand("lighting time", {
 
 		local Parsed = ParseClockTime(Value)
 		if Parsed == nil then
-			Ctx.error(`'{Value}' is not a valid time (e.g. 14:30, 2:30pm, or 9am).`)
+			Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
 			return
 		end
 
@@ -3698,16 +4283,16 @@ RegisterCommand("lighting time", {
 })
 
 RegisterCommand("prefix", {
-	description = "Chat prefix",
+	description = "Set the command prefix",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("char", "A single character, e.g. . or !"))
+		return Centurion.optional(Centurion.args.string("char", "One character, e.g. . or !"))
 	end,
 	callback = function(Ctx, Char)
 		if Char == nil then
 			return `Prefix is '{State.Prefix}'`
 		end
 		if #Char ~= 1 then
-			Ctx.error("Prefix must be a single character.")
+			Ctx.error("The prefix must be one character, for example: . or !")
 			return
 		end
 		State.Prefix = Char
@@ -3717,7 +4302,7 @@ RegisterCommand("prefix", {
 })
 
 RegisterCommand("infjump", {
-	description = "Infinite jump",
+	description = "Infinite jumping",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3748,7 +4333,7 @@ RegisterCommand("infjump", {
 })
 
 RegisterCommand("backflip", {
-	description = "Backflip",
+	description = "Backflip when you jump",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -3847,12 +4432,12 @@ RegisterCommand("backflip", {
 })
 
 RegisterCommand("reset", {
-	description = "Reset",
+	description = "Reset your character",
 	callback = function(Ctx)
 		local Character = LocalPlayer.Character
 		local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 		if not Humanoid then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 		Humanoid.Health = 0
@@ -3861,12 +4446,12 @@ RegisterCommand("reset", {
 })
 
 RegisterCommand("refresh", {
-	description = "Refresh",
+	description = "Respawn at the same spot",
 	callback = function(Ctx)
 		local Character = LocalPlayer.Character
 		local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not Character or not Root then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 
@@ -3888,14 +4473,14 @@ RegisterCommand("refresh", {
 })
 
 RegisterCommand("fov", {
-	description = "FOV",
+	description = "Set the field of view",
 	arguments = function()
-		return Centurion.optional(Centurion.args.number("value", "Field of view 0-180"))
+		return Centurion.optional(Centurion.args.number("value", "Number from 0 to 180"))
 	end,
 	callback = function(Ctx, Value)
 		local Camera = workspace.CurrentCamera
 		if not Camera then
-			Ctx.error("No camera found.")
+			Ctx.error("No camera found. Please try again.")
 			return
 		end
 
@@ -3910,7 +4495,7 @@ RegisterCommand("fov", {
 		end
 
 		if Value < 0 or Value > 180 then
-			Ctx.error("FOV must be between 0 and 180.")
+			Ctx.error("Please enter a FOV between 0 and 180.")
 			return
 		end
 
@@ -3920,14 +4505,14 @@ RegisterCommand("fov", {
 })
 
 RegisterCommand("esp", {
-	description = "ESP",
+	description = "Show ESP on players",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Enabled else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Enabled = Target
@@ -3940,14 +4525,14 @@ RegisterCommand("esp", {
 })
 
 RegisterCommand("esp name", {
-	description = "ESP name",
+	description = "Show names in ESP",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Name else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Name = Target
@@ -3957,14 +4542,14 @@ RegisterCommand("esp name", {
 })
 
 RegisterCommand("esp health", {
-	description = "ESP health",
+	description = "Show health in ESP",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Health else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Health = Target
@@ -3974,14 +4559,14 @@ RegisterCommand("esp health", {
 })
 
 RegisterCommand("esp distance", {
-	description = "ESP distance",
+	description = "Show distance in ESP",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Distance else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Distance = Target
@@ -3991,7 +4576,7 @@ RegisterCommand("esp distance", {
 })
 
 RegisterCommand("esp teamcolor", {
-	description = "ESP team color",
+	description = "ESP uses team colors",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4003,15 +4588,32 @@ RegisterCommand("esp teamcolor", {
 	end,
 })
 
+RegisterCommand("esp skeleton", {
+	description = "Show skeleton in ESP",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.ESP.Skeleton else Value
+		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
+			Ctx.error("This feature is not supported by your executor.")
+			return
+		end
+		State.ESP.Skeleton = Target
+		SaveSettings()
+		return `ESP skeleton {(Target and "on" or "off")}`
+	end,
+})
+
 RegisterCommand("tracers", {
-	description = "Tracer",
+	description = "Show lines to players",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Tracer else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Tracer = Target
@@ -4024,7 +4626,7 @@ RegisterCommand("tracers", {
 })
 
 RegisterCommand("tracers teamcolor", {
-	description = "Tracer team color",
+	description = "Tracers use team colors",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4037,14 +4639,14 @@ RegisterCommand("tracers teamcolor", {
 })
 
 RegisterCommand("arrows", {
-	description = "Arrows",
+	description = "Show arrows to players",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
 		local Target = if Value == nil then not State.ESP.Arrows else Value
 		if Target and (typeof(Drawing) ~= "table" or typeof(Drawing.new) ~= "function") then
-			Ctx.error("Drawing API is not available in this environment.")
+			Ctx.error("This feature is not supported by your executor.")
 			return
 		end
 		State.ESP.Arrows = Target
@@ -4057,7 +4659,7 @@ RegisterCommand("arrows", {
 })
 
 RegisterCommand("arrows teamcolor", {
-	description = "Arrow team color",
+	description = "Arrows use team colors",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4070,13 +4672,13 @@ RegisterCommand("arrows teamcolor", {
 })
 
 RegisterCommand("fpscap", {
-	description = "FPS cap",
+	description = "Limit your FPS",
 	arguments = function()
-		return Centurion.optional(Centurion.args.number("value", "Frames per second to cap at"))
+		return Centurion.optional(Centurion.args.number("value", "FPS limit"))
 	end,
 	callback = function(Ctx, Value)
 		if typeof(setfpscap) ~= "function" then
-			Ctx.error("setfpscap is not available in this environment.")
+			Ctx.error("FPS limiting is not supported by your executor.")
 			return
 		end
 		if Value == nil then
@@ -4084,7 +4686,7 @@ RegisterCommand("fpscap", {
 			return "FPS uncapped"
 		end
 		if Value <= 0 then
-			Ctx.error("FPS cap must be above 0, or omitted to uncap.")
+			Ctx.error("The FPS limit must be greater than 0. Leave it blank to remove the limit.")
 			return
 		end
 		setfpscap(Value)
@@ -4093,7 +4695,7 @@ RegisterCommand("fpscap", {
 })
 
 RegisterCommand("alignmentkeys", {
-	description = "Alignment keys",
+	description = "Turn the camera with keys",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4138,14 +4740,14 @@ RegisterCommand("alignmentkeys", {
 })
 
 RegisterCommand({ "freecam", "fc" }, {
-	description = "Freecam",
+	description = "Free camera",
 	arguments = function()
-		return Centurion.optional(Centurion.args.number("speed", "Camera move speed (default 50)"))
+		return Centurion.optional(Centurion.args.number("speed", "Speed (default 50)"))
 	end,
 	callback = function(Ctx, Speed)
 		if Speed then
 			if Speed <= 0 then
-				Ctx.error("Speed must be above 0.")
+				Ctx.error("Speed must be greater than 0.")
 				return
 			end
 			State.Freecam.Speed = Speed
@@ -4155,7 +4757,7 @@ RegisterCommand({ "freecam", "fc" }, {
 		local Target = if Speed == nil then not State.Freecam.Enabled else true
 
 		if Target and not workspace.CurrentCamera then
-			Ctx.error("No camera found.")
+			Ctx.error("No camera found. Please try again.")
 			return
 		end
 
@@ -4174,7 +4776,7 @@ RegisterCommand({ "freecam", "fc" }, {
 })
 
 RegisterCommand("chatdebug", {
-	description = "Chat debug",
+	description = "Show chat debug messages",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4351,8 +4953,36 @@ RegisterCommand("chatdebug", {
 	end,
 }) ]]
 
+local function LogListText(Title: string, List: { string }, EmptyText: string): string
+	if #List == 0 then
+		return EmptyText
+	end
+	return `{Title} ({#List}):\n` .. table.concat(List, "\n")
+end
+
+RegisterCommand("logs join", {
+	description = "Recent player joins",
+	callback = function()
+		return LogListText("Joins", State.Logs.Join, "No joins logged yet.")
+	end,
+})
+
+RegisterCommand("logs death", {
+	description = "Recent player deaths",
+	callback = function()
+		return LogListText("Deaths", State.Logs.Death, "No deaths logged yet.")
+	end,
+})
+
+RegisterCommand("logs leave", {
+	description = "Recent player leaves",
+	callback = function()
+		return LogListText("Leaves", State.Logs.Leave, "No leaves logged yet.")
+	end,
+})
+
 RegisterCommand("maxzoom", {
-	description = "Max zoom",
+	description = "Set maximum zoom distance",
 	arguments = function()
 		return Centurion.optional(Centurion.args.number("value", "Max zoom distance"))
 	end,
@@ -4368,7 +4998,7 @@ RegisterCommand("maxzoom", {
 		end
 
 		if Value < 0 then
-			Ctx.error("Max zoom cannot be negative.")
+			Ctx.error("Please enter a zoom distance of 0 or more.")
 			return
 		end
 
@@ -4378,7 +5008,7 @@ RegisterCommand("maxzoom", {
 })
 
 RegisterCommand("thirdperson", {
-	description = "Third person",
+	description = "Third-person camera",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4413,67 +5043,16 @@ RegisterCommand("thirdperson", {
 	end,
 })
 
-RegisterCommand("debugownership", {
-	description = "Ownership debug",
-	arguments = function()
-		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
-	end,
-	callback = function(Ctx, Value)
-		local Target = if Value == nil then not State.OwnershipDebug.Enabled else Value
-
-		if Target ~= State.OwnershipDebug.Enabled then
-			State.OwnershipDebug.Enabled = Target
-
-			if Target then
-				State.OwnershipDebug.WasOwned = false
-				State.OwnershipDebug.Connection = RunService.Heartbeat:Connect(function()
-					local Character = LocalPlayer.Character
-					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if not Root then
-						return
-					end
-
-					local Owned = false
-					local Ok, Owner = pcall(function()
-						return Root:GetNetworkOwner()
-					end)
-					if Ok then
-						Owned = Owner == LocalPlayer
-					end
-
-					if Owned then
-						State.OwnershipDebug.WasOwned = true
-					elseif State.OwnershipDebug.WasOwned then
-						State.OwnershipDebug.WasOwned = false
-						Notify("Network ownership lost", "Your root part is no longer owned by you", "error")
-						if CenturionUI.Notify then
-							CenturionUI.Notify("Lost network ownership of HumanoidRootPart", false, "Ownership debug")
-						end
-					end
-				end)
-			else
-				State.OwnershipDebug.WasOwned = false
-				if State.OwnershipDebug.Connection then
-					State.OwnershipDebug.Connection:Disconnect()
-					State.OwnershipDebug.Connection = nil
-				end
-			end
-		end
-
-		return `Ownership debug {(Target and "on" or "off")}`
-	end,
-})
-
 RegisterCommand("float", {
-	description = "Float",
+	description = "Float in the air",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off")),
-			Centurion.optional(Centurion.args.number("speed", "Float height speed (default 10)"))
+			Centurion.optional(Centurion.args.number("speed", "Speed (default 10)"))
 	end,
 	callback = function(Ctx, Value, Speed)
 		if Speed then
 			if Speed <= 0 then
-				Ctx.error("Speed must be above 0.")
+				Ctx.error("Speed must be greater than 0.")
 				return
 			end
 			State.Float.Speed = Speed
@@ -4526,7 +5105,7 @@ RegisterCommand("float", {
 })
 
 RegisterCommand("antifling", {
-	description = "AntiFling",
+	description = "Prevent being flung",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4543,7 +5122,7 @@ RegisterCommand("antifling", {
 })
 
 RegisterCommand({ "cmds", "commands", "help" }, {
-	description = "Commands",
+	description = "List all commands",
 	callback = function(Ctx)
 		local Groups: { [any]: { string } } = {}
 		for Name, Command in Centurion.registry.commands do
@@ -4573,33 +5152,22 @@ RegisterCommand({ "cmds", "commands", "help" }, {
 })
 
 RegisterCommand("speed", {
-	description = "Speed",
+	description = "Move faster",
 	arguments = function()
-		return Centurion.optional(Centurion.args.string("value", "true, false, or toggling (omitted toggles)")),
-			Centurion.optional(Centurion.args.number("speed", "Speed in studs per frame (default 1)"))
+		return Centurion.optional(Centurion.args.boolean("value", "on/off")),
+			Centurion.optional(Centurion.args.number("speed", "Speed (default 1)"))
 	end,
 	callback = function(Ctx, Value, Speed)
 		if Speed then
 			if Speed <= 0 then
-				Ctx.error("Speed must be above 0.")
+				Ctx.error("Speed must be greater than 0.")
 				return
 			end
 			State.Speed.Value = Speed
 			SaveSettings()
 		end
 
-		local Target = not State.Speed.Enabled
-		if Value ~= nil then
-			local Lowered = Value:lower()
-			if Lowered == "true" or Lowered == "on" then
-				Target = true
-			elseif Lowered == "false" or Lowered == "off" then
-				Target = false
-			elseif Lowered ~= "toggling" then
-				Ctx.error("Speed expects true, false, or toggling.")
-				return
-			end
-		end
+		local Target = if Value == nil then not State.Speed.Enabled else Value
 
 		if Target ~= State.Speed.Enabled then
 			State.Speed.Enabled = Target
@@ -4625,12 +5193,12 @@ RegisterCommand("speed", {
 			end
 		end
 
-		return `Speed {(Target and "on" or "off")} (value {State.Speed.Value})`
+		return `Speed {(Target and "on" or "off")} (speed {State.Speed.Value})`
 	end,
 })
 
 RegisterCommand("sit", {
-	description = "Sit",
+	description = "Sit or stand up",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
@@ -4638,7 +5206,7 @@ RegisterCommand("sit", {
 		local Character = LocalPlayer.Character
 		local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 		if not Humanoid then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 		local Target = if Value == nil then not Humanoid.Sit else Value
@@ -4647,39 +5215,316 @@ RegisterCommand("sit", {
 	end,
 })
 
-RegisterCommand("gravity", {
-	description = "Gravity",
+RegisterCommand("nosit", {
+	description = "Prevent sitting",
 	arguments = function()
-		return Centurion.args.number("value", "Gravity value")
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
 	end,
 	callback = function(Ctx, Value)
-		if Value < 0 then
-			Ctx.error("Gravity cannot be negative.")
-			return
+		local Target = if Value == nil then not State.NoSit.Enabled else Value
+
+		if Target ~= State.NoSit.Enabled then
+			State.NoSit.Enabled = Target
+
+			if Target then
+				State.NoSit.Connection = RunService.Heartbeat:Connect(function()
+					local Character = LocalPlayer.Character
+					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+					if Humanoid then
+						if Humanoid.Sit then
+							Humanoid.Sit = false
+						end
+						if Humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+							Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+						end
+					end
+				end)
+			else
+				if State.NoSit.Connection then
+					State.NoSit.Connection:Disconnect()
+					State.NoSit.Connection = nil
+				end
+
+				local Character = LocalPlayer.Character
+				local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+				if Humanoid then
+					Humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+				end
+			end
 		end
+
+		return `NoSit {(State.NoSit.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("novoid", {
+	description = "Stay above the void",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.NoVoid.Enabled else Value
+
+		if Target ~= State.NoVoid.Enabled then
+			State.NoVoid.Enabled = Target
+
+			if Target then
+				State.NoVoid.Connection = RunService.PreSimulation:Connect(function()
+					local Character = LocalPlayer.Character
+					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if not Root then
+						return
+					end
+
+					local VoidY = workspace.FallenPartsDestroyHeight
+					if Root.Position.Y < VoidY then
+						Root.CFrame = CFrame.new(Root.Position.X, VoidY + 10, Root.Position.Z) * (Root.CFrame - Root.CFrame.Position)
+						local Vel = Root.AssemblyLinearVelocity
+						Root.AssemblyLinearVelocity = Vector3.new(Vel.X, math.max(Vel.Y, 0), Vel.Z)
+					end
+				end)
+			else
+				if State.NoVoid.Connection then
+					State.NoVoid.Connection:Disconnect()
+					State.NoVoid.Connection = nil
+				end
+			end
+		end
+
+		return `NoVoid {(State.NoVoid.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("gravity", {
+	description = "Change gravity",
+	arguments = function()
+		return Centurion.optional(Centurion.args.number("value", "Gravity"))
+	end,
+	callback = function(Ctx, Value)
 		if State.Defaults.Gravity == nil then
 			State.Defaults.Gravity = workspace.Gravity
 			SaveSettings()
 		end
+
+		if Value == nil then
+			workspace.Gravity = State.Defaults.Gravity
+			return `Gravity restored to {State.Defaults.Gravity}`
+		end
+
+		if Value < 0 then
+			Ctx.error("Please enter a gravity of 0 or more.")
+			return
+		end
+
 		workspace.Gravity = Value
 		return `Gravity set to {Value}`
 	end,
 })
 
 RegisterCommand("setpos", {
-	description = "Teleport to a position",
+	description = "Teleport to coordinates",
 	arguments = function()
-		return Centurion.args.vector3("position", "Position as x,y,z")
+		return Centurion.optional(Centurion.args.vector3("position", "Position, e.g. 10,5,10"))
 	end,
 	callback = function(Ctx, Position)
+		if not Position then
+			Ctx.error(`Please enter a position. Example: {State.Prefix}setpos 10,5,10`)
+			return
+		end
 		local Character = LocalPlayer.Character
 		local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not Root then
-			Ctx.error("No character found.")
+			Ctx.error("No character found. Please wait until you respawn, then try again.")
 			return
 		end
 		Root.CFrame = CFrame.new(Position) * (Root.CFrame - Root.CFrame.Position)
 		return `Teleported to {Position}`
+	end,
+})
+
+RegisterCommand("clicktp", {
+	description = "TP by pressing CTRL and LMB",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.ClickTP.Enabled else Value
+
+		if Target ~= State.ClickTP.Enabled then
+			State.ClickTP.Enabled = Target
+
+			if Target then
+				State.ClickTP.Connection = UserInputService.InputBegan:Connect(function(Input, GameProcessed)
+					if GameProcessed or Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+						return
+					end
+					if not (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) then
+						return
+					end
+					if UserInputService:GetFocusedTextBox() ~= nil then
+						return
+					end
+
+					local Character = LocalPlayer.Character
+					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					local Camera = workspace.CurrentCamera
+					if not Root or not Camera then
+						return
+					end
+
+					local MouseLocation = UserInputService:GetMouseLocation()
+					local Ray = Camera:ScreenPointToRay(MouseLocation.X, MouseLocation.Y)
+					local Params = RaycastParams.new()
+					Params.FilterType = Enum.RaycastFilterType.Exclude
+					Params.FilterDescendantsInstances = { Character }
+					local Result = workspace:Raycast(Ray.Origin, Ray.Direction * 1000, Params)
+					if Result then
+						Root.CFrame = CFrame.new(Result.Position + Vector3.new(0, 3, 0)) * (Root.CFrame - Root.CFrame.Position)
+					end
+				end)
+			else
+				if State.ClickTP.Connection then
+					State.ClickTP.Connection:Disconnect()
+					State.ClickTP.Connection = nil
+				end
+			end
+		end
+
+		return `ClickTP {(State.ClickTP.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("spinbot", {
+	description = "Spin your character",
+	arguments = function()
+		return Centurion.optional(Centurion.args.number("speed", "Speed (blank resets)"))
+	end,
+	callback = function(Ctx, Speed)
+		local Amount = Speed or 0
+		State.SpinBot.Speed = Amount
+
+		if Amount ~= 0 and not State.SpinBot.Connection then
+			State.SpinBot.Connection = RunService.Heartbeat:Connect(function(Dt)
+				local Character = LocalPlayer.Character
+				local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if Root then
+					Root.CFrame = Root.CFrame * CFrame.Angles(0, math.rad(State.SpinBot.Speed) * Dt, 0)
+				end
+			end)
+		elseif Amount == 0 and State.SpinBot.Connection then
+			State.SpinBot.Connection:Disconnect()
+			State.SpinBot.Connection = nil
+		end
+
+		if Amount == 0 then
+			return "SpinBot off"
+		end
+		return `SpinBot speed {Amount}`
+	end,
+})
+
+local function ParseKeyCode(Text: string): (Enum.KeyCode?, string?)
+	local Lowered = Text:lower()
+	local SpecialNames = {
+		leftshift = "LeftShift",
+		rightshift = "RightShift",
+		leftcontrol = "LeftControl",
+		rightcontrol = "RightControl",
+		leftalt = "LeftAlt",
+		rightalt = "RightAlt",
+		space = "Space",
+		escape = "Escape",
+		tab = "Tab",
+		capslock = "CapsLock",
+		backspace = "Backspace",
+		delete = "Delete",
+		insert = "Insert",
+		home = "Home",
+		["end"] = "End",
+		pageup = "PageUp",
+		pagedown = "PageDown",
+		up = "Up",
+		down = "Down",
+		left = "Left",
+		right = "Right",
+		comma = "Comma",
+		period = "Period",
+		minus = "Minus",
+		equals = "Equals",
+		slash = "Slash",
+		backslash = "BackSlash",
+		semicolon = "Semicolon",
+		quote = "Quote",
+		leftbracket = "LeftBracket",
+		rightbracket = "RightBracket",
+	}
+	local DigitNames = { "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
+
+	local Candidates = {}
+	if SpecialNames[Lowered] then
+		table.insert(Candidates, SpecialNames[Lowered])
+	end
+	if #Text == 1 and tonumber(Text) then
+		table.insert(Candidates, DigitNames[(tonumber(Text) :: number) + 1])
+	end
+	table.insert(Candidates, Text:upper())
+	table.insert(Candidates, Text:sub(1, 1):upper() .. Text:sub(2):lower())
+	table.insert(Candidates, Text)
+
+	for _, Name in Candidates do
+		local Ok, Code = pcall(function()
+			return Enum.KeyCode[Name]
+		end)
+		if Ok and Code then
+			return Code, Name
+		end
+	end
+
+	return nil, nil
+end
+
+RegisterCommand("bind", {
+	description = "Bind a key to a command",
+	arguments = function()
+		return Centurion.optional(Centurion.args.string("key", "Key, e.g. k")),
+			Centurion.optional(Centurion.rest(Centurion.args.string("command", "Command, or reset to unbind")))
+	end,
+	callback = function(Ctx, KeyText, Commands)
+		if not KeyText or KeyText:match("^%s*$") then
+			Ctx.error(`Please give a key. Example: {State.Prefix}bind k fly`)
+			return
+		end
+
+		local KeyCode, KeyName = ParseKeyCode(KeyText)
+		if not KeyCode then
+			Ctx.error(`'{KeyText}' is not a valid key. Please use a key like k, f, or LeftShift.`)
+			return
+		end
+
+		local CommandText = table.concat(Commands or {}, " ")
+		if CommandText == "" or CommandText:lower() == "reset" then
+			if State.Binds[KeyCode] then
+				State.Binds[KeyCode] = nil
+				return `Unbound {KeyName}`
+			end
+			return `{KeyName} is not bound`
+		end
+
+		State.Binds[KeyCode] = CommandText
+
+		if not State.BindConnection then
+			State.BindConnection = UserInputService.InputBegan:Connect(function(Input, GameProcessed)
+				if GameProcessed or Input.UserInputType ~= Enum.UserInputType.Keyboard then
+					return
+				end
+				local BoundCommand = State.Binds[Input.KeyCode]
+				if BoundCommand then
+					Centurion.execute_text(BoundCommand)
+				end
+			end)
+		end
+
+		return `Bound {KeyName} to {CommandText}`
 	end,
 })
 
