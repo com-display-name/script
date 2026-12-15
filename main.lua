@@ -3775,7 +3775,7 @@ RegisterCommand("swim", {
 
 					local Moving = Humanoid.MoveDirection ~= Vector3.zero
 					local Space = UserInputService:IsKeyDown(Enum.KeyCode.Space)
-					local Factor = (Moving or Space) and Vector3.new(6, 6, 6) or Vector3.new(2, 1, 2)
+					local Factor = (Moving or Space) and Vector3.new(12, 12, 12) or Vector3.new(4, 2, 4)
 					local Pos = Root.Position - Vector3.new(0, 1, 0)
 					local NewPos = Region3.new(Pos - Factor, Pos + Factor):ExpandToGrid(4)
 
