@@ -3724,17 +3724,18 @@ RegisterCommand("fling", {
 		local WasWalkFling = State.WalkFling.Enabled
 		State.Glue.Offset = 0
 
+		local StartCharacter = LocalPlayer.Character
+		local StartRoot = StartCharacter and StartCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local OriginalCFrame = if StartRoot then StartRoot.CFrame else nil
+
+		local StartTargetCharacter = Target.Character
+		local StartTargetRoot = StartTargetCharacter and StartTargetCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local BaselineVelocity = if StartTargetRoot then StartTargetRoot.AssemblyLinearVelocity.Magnitude else nil
+
 		Centurion.execute_text(`glue {Target.Name}`)
 		Centurion.execute_text("walkfling on")
 
-		State.Fling.Target = Target
-		local Thread: thread?
-		Thread = task.spawn(function()
-			task.wait(Seconds)
-			if State.Fling.Thread ~= Thread then
-				return
-			end
-
+		local function StopFling(ReturnHome: boolean)
 			State.Glue.Offset = WasGlueOffset
 
 			if WasGlueTarget and WasGlueTarget ~= Target then
@@ -3747,8 +3748,57 @@ RegisterCommand("fling", {
 				Centurion.execute_text("walkfling off")
 			end
 
+			if ReturnHome and OriginalCFrame then
+				local Character = LocalPlayer.Character
+				local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if Root then
+					Root.CFrame = OriginalCFrame
+				end
+			end
+
 			State.Fling.Target = nil
 			State.Fling.Thread = nil
+		end
+
+		State.Fling.Target = Target
+		local Thread: thread?
+		Thread = task.spawn(function()
+			local Deadline = os.clock() + Seconds
+			local Flung = false
+
+			while os.clock() < Deadline do
+				if State.Fling.Thread ~= Thread then
+					return
+				end
+
+				local TargetCharacter = Target.Character
+				local TargetRoot = TargetCharacter and TargetCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if TargetRoot then
+					local Magnitude = TargetRoot.AssemblyLinearVelocity.Magnitude
+					if BaselineVelocity == nil then
+						BaselineVelocity = Magnitude
+					elseif Magnitude >= BaselineVelocity + 100 then
+						Flung = true
+						break
+					end
+				end
+
+				if not OriginalCFrame then
+					local Character = LocalPlayer.Character
+					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if Root then
+						OriginalCFrame = Root.CFrame
+					end
+				end
+
+				RunService.Heartbeat:Wait()
+			end
+
+			if State.Fling.Thread ~= Thread then
+				return
+			end
+
+			StopFling(Flung)
 		end)
 		State.Fling.Thread = Thread
 
