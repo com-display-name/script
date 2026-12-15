@@ -3691,6 +3691,66 @@ RegisterCommand("walkfling", {
 	end,
 })
 
+RegisterCommand("fling", {
+	description = "Fling a player with glue",
+	arguments = function()
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player")),
+			Centurion.optional(Centurion.args.number("timeout", "Seconds (default 5)"))
+	end,
+	callback = function(Ctx, Target, Timeout)
+		if not Target then
+			Ctx.error(`Please give a player. Example: {State.Prefix}fling playername`)
+			return
+		end
+		if Target == LocalPlayer then
+			Ctx.error("You cannot fling yourself.")
+			return
+		end
+
+		local Seconds = Timeout or 5
+		if Seconds <= 0 then
+			Ctx.error("Timeout must be greater than 0 seconds.")
+			return
+		end
+
+		if State.Fling.Thread then
+			Ctx.error("A fling is already running.")
+			return
+		end
+
+		local WasGlueTarget = State.Glue.Target
+		local WasWalkFling = State.WalkFling.Enabled
+
+		Centurion.execute_text(`glue {Target.Name}`)
+		Centurion.execute_text("walkfling on")
+
+		State.Fling.Target = Target
+		local Thread: thread?
+		Thread = task.spawn(function()
+			task.wait(Seconds)
+			if State.Fling.Thread ~= Thread then
+				return
+			end
+
+			if WasGlueTarget and WasGlueTarget ~= Target then
+				Centurion.execute_text(`glue {WasGlueTarget.Name}`)
+			elseif not WasGlueTarget then
+				Centurion.execute_text("glue")
+			end
+
+			if not WasWalkFling then
+				Centurion.execute_text("walkfling off")
+			end
+
+			State.Fling.Target = nil
+			State.Fling.Thread = nil
+		end)
+		State.Fling.Thread = Thread
+
+		return `Flinging {Target.Name} for {Seconds} second{if Seconds == 1 then "" else "s"}`
+	end,
+})
+
 RegisterCommand("crash", {
 	description = "Crash the game",
 	callback = function()
