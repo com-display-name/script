@@ -119,10 +119,6 @@ local State = {
         Connection = nil :: RBXScriptConnection?
     },
 
-    ConflictConnection = nil :: RBXScriptConnection?,
-    ConflictLastCheck = 0,
-    ConflictWarned = {} :: { [string]: boolean },
-
     DiedTP = {
         Enabled = false,
         Generation = 0,
@@ -1758,50 +1754,9 @@ local function InstallNoclipHook()
 	end
 end
 
-local function NotifyConflict(Title: string, Text: string)
-	Notify(Title, Text, "error")
-end
-
 local function NotifySwimNoclip()
-	NotifyConflict("Swim + Noclip", "Swim does not work while noclip is on. Turn noclip off to swim.")
+	Notify("Swim + Noclip", "Swim does not work while noclip is on. Turn noclip off to swim.", "error")
 end
-
-local ConflictPairs = {
-	{ Title = "Fly + Swim", Text = "Fly and swim both move your character. Turn one off.", First = function() return State.Fly.Enabled end, Second = function() return State.Swim.Enabled end },
-	{ Title = "Fly + Glue", Text = "Fly and glue both move your character. Turn one off.", First = function() return State.Fly.Enabled end, Second = function() return State.Glue.Target ~= nil end },
-	{ Title = "Fly + Follow", Text = "Fly and follow both move your character. Turn one off.", First = function() return State.Fly.Enabled end, Second = function() return State.Follow.Target ~= nil end },
-	{ Title = "Fly + WalkFling", Text = "Fly blocks walkfling velocity. Turn Fly off to walkfling.", First = function() return State.Fly.Enabled end, Second = function() return State.WalkFling.Enabled end },
-	{ Title = "Fly + SpinBot", Text = "Fly overrides your rotation, so spinbot will not be visible. Turn Fly off to spin.", First = function() return State.Fly.Enabled end, Second = function() return State.SpinBot.Speed ~= 0 end },
-	{ Title = "Glue + Follow", Text = "Glue and follow both move your character. Turn one off.", First = function() return State.Glue.Target ~= nil end, Second = function() return State.Follow.Target ~= nil end },
-	{ Title = "Glue + SpinBot", Text = "Glue overrides your rotation, so spinbot will not be visible. Turn one off.", First = function() return State.Glue.Target ~= nil end, Second = function() return State.SpinBot.Speed ~= 0 end },
-	{ Title = "Glue + Swim", Text = "Glue pins your character, so swim movement will fight it. Turn one off.", First = function() return State.Glue.Target ~= nil end, Second = function() return State.Swim.Enabled end },
-	{ Title = "Follow + Swim", Text = "Follow and swim both move your character. Turn one off.", First = function() return State.Follow.Target ~= nil end, Second = function() return State.Swim.Enabled end },
-	{ Title = "Follow + SpinBot", Text = "Follow overrides your rotation, so spinbot will not be visible. Turn one off.", First = function() return State.Follow.Target ~= nil end, Second = function() return State.SpinBot.Speed ~= 0 end },
-	{ Title = "AntiFling + WalkFling", Text = "AntiFling will block walkfling velocity. Turn AntiFling off to walkfling.", First = function() return State.AntiFling.Enabled end, Second = function() return State.WalkFling.Enabled end },
-	{ Title = "InfJump + Backflip", Text = "Both react to your jump key. Turn one off.", First = function() return State.InfJump.Enabled end, Second = function() return State.Backflip.Enabled end },
-	{ Title = "Freecam + View", Text = "Freecam overrides the spectate camera. Turn one off.", First = function() return State.Freecam.Enabled end, Second = function() return State.View.Target ~= nil end },
-	{ Title = "Freecam + AlignmentKeys", Text = "Freecam overrides camera panning, so alignment keys will not work. Turn one off.", First = function() return State.Freecam.Enabled end, Second = function() return State.AlignmentKeys.Enabled end },
-	{ Title = "Swim + NoVoid", Text = "NoVoid pulls you above the kill plane, which fights swimming below it. Turn one off.", First = function() return State.Swim.Enabled end, Second = function() return State.NoVoid.Enabled end },
-}
-
-State.ConflictConnection = RunService.Heartbeat:Connect(function()
-	local Now = os.clock()
-	if Now - State.ConflictLastCheck < 0.5 then
-		return
-	end
-	State.ConflictLastCheck = Now
-
-	for _, Pair in ConflictPairs do
-		if Pair.First() and Pair.Second() then
-			if not State.ConflictWarned[Pair.Title] then
-				State.ConflictWarned[Pair.Title] = true
-				NotifyConflict(Pair.Title, Pair.Text)
-			end
-		else
-			State.ConflictWarned[Pair.Title] = nil
-		end
-	end
-end)
 
 local function EnableNoclip()
 	if State.Noclip.Enabled then
@@ -2398,14 +2353,6 @@ local function DestroyAll()
 			State.CameraConnection:Disconnect()
 			State.CameraConnection = nil
 		end
-	end)
-
-	pcall(function()
-		if State.ConflictConnection then
-			State.ConflictConnection:Disconnect()
-			State.ConflictConnection = nil
-		end
-		table.clear(State.ConflictWarned)
 	end)
 
 	pcall(function()
@@ -5629,9 +5576,6 @@ RegisterCommand("sit", {
 			return
 		end
 		local Target = if Value == nil then not Humanoid.Sit else Value
-		if Target and State.NoSit.Enabled then
-			NotifyConflict("Sit + NoSit", "Sit will not work while nosit is on. Turn nosit off to sit.")
-		end
 		Humanoid.Sit = Target
 		return `Sit {(Target and "on" or "off")}`
 	end,
