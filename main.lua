@@ -99,7 +99,6 @@ local State = {
 
     Swim = {
         Enabled = false,
-        Speed = 50,
         Connection = nil :: RBXScriptConnection?
     },
 
@@ -3666,12 +3665,11 @@ RegisterCommand("swim", {
 			State.Swim.Enabled = Target
 
 			if Target then
-				State.Swim.Connection = RunService.PreSimulation:Connect(function(Dt)
+				State.Swim.Connection = RunService.Stepped:Connect(function()
 					local Character = LocalPlayer.Character
 					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					local Camera = workspace.CurrentCamera
-					if not Humanoid or not Root or not Camera or Humanoid.Health <= 0 then
+					if not Humanoid or not Root or Humanoid.Health <= 0 then
 						return
 					end
 
@@ -3679,37 +3677,10 @@ RegisterCommand("swim", {
 						Humanoid:ChangeState(Enum.HumanoidStateType.Swimming)
 					end
 
-					local Typing = UserInputService:GetFocusedTextBox() ~= nil
-					local Move = Vector3.zero
-					if not Typing then
-						if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-							Move += Camera.CFrame.LookVector
-						end
-						if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-							Move -= Camera.CFrame.LookVector
-						end
-						if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-							Move += Camera.CFrame.RightVector
-						end
-						if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-							Move -= Camera.CFrame.RightVector
-						end
-						if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-							Move += Vector3.new(0, 1, 0)
-						end
-						if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
-							Move -= Vector3.new(0, 1, 0)
-						end
+					local MoveDirection = Humanoid.MoveDirection
+					if MoveDirection.Magnitude > 0 then
+						Root.AssemblyLinearVelocity = MoveDirection * math.max(Humanoid.WalkSpeed, 1)
 					end
-
-					if Move.Magnitude > 0 then
-						Move = Move.Unit
-					end
-
-					Root.AssemblyLinearVelocity = Vector3.zero
-					Root.AssemblyAngularVelocity = Vector3.zero
-					Root.CFrame += Move * State.Swim.Speed * Dt
-					Root.CFrame = CFrame.new(Root.CFrame.Position) * (Camera.CFrame - Camera.CFrame.Position)
 				end)
 			else
 				if State.Swim.Connection then
