@@ -157,7 +157,8 @@ local State = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?,
         PreConnection = nil :: RBXScriptConnection?,
-        LastSafe = nil :: CFrame?
+        LastSafe = nil :: CFrame?,
+        NoclipForced = false
     },
 
     Freecam = {
@@ -167,6 +168,32 @@ local State = {
 
     FullBright = {
         Enabled = false
+    },
+
+    SunRays = {
+        Enabled = false
+    },
+
+    Bloom = {
+        Enabled = false
+    },
+
+    Depth = {
+        Enabled = false
+    },
+
+    LightingColor = {
+        Enabled = false
+    },
+
+    Blur = {
+        Enabled = false
+    },
+
+    LightingTime = {
+        Enabled = false,
+        Value = nil :: number?,
+        Connection = nil :: RBXScriptConnection?
     },
 
     SavedTPs = {} :: { [string]: { number } },
@@ -198,7 +225,26 @@ local State = {
         FogEnd = nil :: number?,
         Ambient = nil :: Color3?,
         OutdoorAmbient = nil :: Color3?,
-        GlobalShadows = nil :: boolean?
+        GlobalShadows = nil :: boolean?,
+        SunRaysIntensity = nil :: number?,
+        SunRaysSpread = nil :: number?,
+        SunRaysEnabled = nil :: boolean?,
+        BloomIntensity = nil :: number?,
+        BloomSize = nil :: number?,
+        BloomThreshold = nil :: number?,
+        BloomEnabled = nil :: boolean?,
+        DepthFarIntensity = nil :: number?,
+        DepthFocusDistance = nil :: number?,
+        DepthInFocusRadius = nil :: number?,
+        DepthNearIntensity = nil :: number?,
+        DepthEnabled = nil :: boolean?,
+        ColorSaturation = nil :: number?,
+        ColorBrightness = nil :: number?,
+        ColorTint = nil :: Color3?,
+        ColorEnabled = nil :: boolean?,
+        BlurSize = nil :: number?,
+        BlurEnabled = nil :: boolean?,
+        ClockTime = nil :: number?
     },
 
     HipHeight = {
@@ -474,6 +520,13 @@ local function SaveSettings()
 		FreecamSpeed = State.Freecam.Speed,
 		WalkFlingStrength = State.WalkFling.Strength,
 		FullBright = State.FullBright.Enabled,
+		SunRays = State.SunRays.Enabled,
+		Bloom = State.Bloom.Enabled,
+		Depth = State.Depth.Enabled,
+		LightingColor = State.LightingColor.Enabled,
+		Blur = State.Blur.Enabled,
+		LightingTime = State.LightingTime.Enabled,
+		ClockTimeValue = State.LightingTime.Value,
 		AutoRejoin = State.AutoRejoin.Enabled,
 		Defaults = {
 			HipHeight = State.Defaults.HipHeight,
@@ -489,6 +542,25 @@ local function SaveSettings()
 			GlobalShadows = State.Defaults.GlobalShadows,
 			Ambient = if State.Defaults.Ambient then { State.Defaults.Ambient.R, State.Defaults.Ambient.G, State.Defaults.Ambient.B } else nil,
 			OutdoorAmbient = if State.Defaults.OutdoorAmbient then { State.Defaults.OutdoorAmbient.R, State.Defaults.OutdoorAmbient.G, State.Defaults.OutdoorAmbient.B } else nil,
+			SunRaysIntensity = State.Defaults.SunRaysIntensity,
+			SunRaysSpread = State.Defaults.SunRaysSpread,
+			SunRaysEnabled = State.Defaults.SunRaysEnabled,
+			BloomIntensity = State.Defaults.BloomIntensity,
+			BloomSize = State.Defaults.BloomSize,
+			BloomThreshold = State.Defaults.BloomThreshold,
+			BloomEnabled = State.Defaults.BloomEnabled,
+			DepthFarIntensity = State.Defaults.DepthFarIntensity,
+			DepthFocusDistance = State.Defaults.DepthFocusDistance,
+			DepthInFocusRadius = State.Defaults.DepthInFocusRadius,
+			DepthNearIntensity = State.Defaults.DepthNearIntensity,
+			DepthEnabled = State.Defaults.DepthEnabled,
+			ColorSaturation = State.Defaults.ColorSaturation,
+			ColorBrightness = State.Defaults.ColorBrightness,
+			ColorTint = if State.Defaults.ColorTint then { State.Defaults.ColorTint.R, State.Defaults.ColorTint.G, State.Defaults.ColorTint.B } else nil,
+			ColorEnabled = State.Defaults.ColorEnabled,
+			BlurSize = State.Defaults.BlurSize,
+			BlurEnabled = State.Defaults.BlurEnabled,
+			ClockTime = State.Defaults.ClockTime,
 		},
 	}
 	pcall(writefile, "Centurion/Settings.json", HttpService:JSONEncode(SettingsData))
@@ -1111,6 +1183,196 @@ local function CopyToClipboard(Text: string): boolean
 	return false
 end
 
+local function SetSunRays(Enabled: boolean)
+	local Effect = Lighting:FindFirstChildOfClass("SunRaysEffect") :: SunRaysEffect?
+	if not Effect then
+		if not Enabled then
+			State.SunRays.Enabled = false
+			return
+		end
+		Effect = Instance.new("SunRaysEffect")
+		Effect.Parent = Lighting
+	end
+
+	if State.Defaults.SunRaysIntensity == nil then
+		State.Defaults.SunRaysIntensity = Effect.Intensity
+		State.Defaults.SunRaysSpread = Effect.Spread
+		State.Defaults.SunRaysEnabled = Effect.Enabled
+	end
+
+	if Enabled then
+		Effect.Intensity = 0.3
+		Effect.Spread = 1
+		Effect.Enabled = true
+	else
+		Effect.Intensity = State.Defaults.SunRaysIntensity :: number
+		Effect.Spread = State.Defaults.SunRaysSpread :: number
+		Effect.Enabled = State.Defaults.SunRaysEnabled :: boolean
+	end
+
+	State.SunRays.Enabled = Enabled
+end
+
+local function SetBloom(Enabled: boolean)
+	local Effect = Lighting:FindFirstChildOfClass("BloomEffect") :: BloomEffect?
+	if not Effect then
+		if not Enabled then
+			State.Bloom.Enabled = false
+			return
+		end
+		Effect = Instance.new("BloomEffect")
+		Effect.Parent = Lighting
+	end
+
+	if State.Defaults.BloomIntensity == nil then
+		State.Defaults.BloomIntensity = Effect.Intensity
+		State.Defaults.BloomSize = Effect.Size
+		State.Defaults.BloomThreshold = Effect.Threshold
+		State.Defaults.BloomEnabled = Effect.Enabled
+	end
+
+	if Enabled then
+		Effect.Intensity = 0.7
+		Effect.Size = 32
+		Effect.Threshold = 0.85
+		Effect.Enabled = true
+	else
+		Effect.Intensity = State.Defaults.BloomIntensity :: number
+		Effect.Size = State.Defaults.BloomSize :: number
+		Effect.Threshold = State.Defaults.BloomThreshold :: number
+		Effect.Enabled = State.Defaults.BloomEnabled :: boolean
+	end
+
+	State.Bloom.Enabled = Enabled
+end
+
+local function SetDepth(Enabled: boolean)
+	local Effect = Lighting:FindFirstChildOfClass("DepthOfFieldEffect") :: DepthOfFieldEffect?
+	if not Effect then
+		if not Enabled then
+			State.Depth.Enabled = false
+			return
+		end
+		Effect = Instance.new("DepthOfFieldEffect")
+		Effect.Parent = Lighting
+	end
+
+	if State.Defaults.DepthFarIntensity == nil then
+		State.Defaults.DepthFarIntensity = Effect.FarIntensity
+		State.Defaults.DepthFocusDistance = Effect.FocusDistance
+		State.Defaults.DepthInFocusRadius = Effect.InFocusRadius
+		State.Defaults.DepthNearIntensity = Effect.NearIntensity
+		State.Defaults.DepthEnabled = Effect.Enabled
+	end
+
+	if Enabled then
+		Effect.FarIntensity = 0.05
+		Effect.FocusDistance = 1
+		Effect.InFocusRadius = 20
+		Effect.NearIntensity = 0
+		Effect.Enabled = true
+	else
+		Effect.FarIntensity = State.Defaults.DepthFarIntensity :: number
+		Effect.FocusDistance = State.Defaults.DepthFocusDistance :: number
+		Effect.InFocusRadius = State.Defaults.DepthInFocusRadius :: number
+		Effect.NearIntensity = State.Defaults.DepthNearIntensity :: number
+		Effect.Enabled = State.Defaults.DepthEnabled :: boolean
+	end
+
+	State.Depth.Enabled = Enabled
+end
+
+local function SetLightingColor(Enabled: boolean)
+	local Effect = Lighting:FindFirstChildOfClass("ColorCorrectionEffect") :: ColorCorrectionEffect?
+	if not Effect then
+		if not Enabled then
+			State.LightingColor.Enabled = false
+			return
+		end
+		Effect = Instance.new("ColorCorrectionEffect")
+		Effect.Parent = Lighting
+	end
+
+	if State.Defaults.ColorSaturation == nil then
+		State.Defaults.ColorSaturation = Effect.Saturation
+		State.Defaults.ColorBrightness = Effect.Brightness
+		State.Defaults.ColorTint = Effect.TintColor
+		State.Defaults.ColorEnabled = Effect.Enabled
+	end
+
+	if Enabled then
+		Effect.Saturation = 0.5
+		Effect.Brightness = 0.1
+		Effect.TintColor = Color3.fromRGB(200, 200, 200)
+		Effect.Enabled = true
+	else
+		Effect.Saturation = State.Defaults.ColorSaturation :: number
+		Effect.Brightness = State.Defaults.ColorBrightness :: number
+		Effect.TintColor = State.Defaults.ColorTint :: Color3
+		Effect.Enabled = State.Defaults.ColorEnabled :: boolean
+	end
+
+	State.LightingColor.Enabled = Enabled
+end
+
+local function SetBlur(Enabled: boolean)
+	local Effect = Lighting:FindFirstChildOfClass("BlurEffect") :: BlurEffect?
+	if not Effect then
+		if not Enabled then
+			State.Blur.Enabled = false
+			return
+		end
+		Effect = Instance.new("BlurEffect")
+		Effect.Parent = Lighting
+	end
+
+	if State.Defaults.BlurSize == nil then
+		State.Defaults.BlurSize = Effect.Size
+		State.Defaults.BlurEnabled = Effect.Enabled
+	end
+
+	if Enabled then
+		Effect.Size = 3
+		Effect.Enabled = true
+	else
+		Effect.Size = State.Defaults.BlurSize :: number
+		Effect.Enabled = State.Defaults.BlurEnabled :: boolean
+	end
+
+	State.Blur.Enabled = Enabled
+end
+
+local function SetLightingTime(Enabled: boolean)
+	if Enabled then
+		if State.Defaults.ClockTime == nil then
+			State.Defaults.ClockTime = Lighting.ClockTime
+		end
+
+		if State.LightingTime.Value ~= nil then
+			Lighting.ClockTime = State.LightingTime.Value
+		end
+
+		if not State.LightingTime.Connection then
+			State.LightingTime.Connection = RunService.Heartbeat:Connect(function()
+				if State.LightingTime.Value ~= nil then
+					Lighting.ClockTime = State.LightingTime.Value
+				end
+			end)
+		end
+	else
+		if State.LightingTime.Connection then
+			State.LightingTime.Connection:Disconnect()
+			State.LightingTime.Connection = nil
+		end
+
+		if State.Defaults.ClockTime ~= nil then
+			Lighting.ClockTime = State.Defaults.ClockTime
+		end
+	end
+
+	State.LightingTime.Enabled = Enabled
+end
+
 local function QueueOnTeleport()
 	if typeof(queue_on_teleport) == "function" then
 		pcall(function()
@@ -1264,6 +1526,9 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 			if typeof(SavedDefaults.Gravity) == "number" then
 				State.Defaults.Gravity = SavedDefaults.Gravity
 			end
+			if typeof(SavedDefaults.ClockTime) == "number" then
+				State.Defaults.ClockTime = SavedDefaults.ClockTime
+			end
 			if typeof(SavedDefaults.CameraMode) == "string" then
 				local TypeOk, CameraMode = pcall(function()
 					return Enum.CameraMode[SavedDefaults.CameraMode]
@@ -1287,6 +1552,60 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 			if typeof(SavedDefaults.OutdoorAmbient) == "table" then
 				State.Defaults.OutdoorAmbient = Color3.fromRGB(SavedDefaults.OutdoorAmbient[1] * 255, SavedDefaults.OutdoorAmbient[2] * 255, SavedDefaults.OutdoorAmbient[3] * 255)
 			end
+			if typeof(SavedDefaults.SunRaysIntensity) == "number" then
+				State.Defaults.SunRaysIntensity = SavedDefaults.SunRaysIntensity
+			end
+			if typeof(SavedDefaults.SunRaysSpread) == "number" then
+				State.Defaults.SunRaysSpread = SavedDefaults.SunRaysSpread
+			end
+			if typeof(SavedDefaults.SunRaysEnabled) == "boolean" then
+				State.Defaults.SunRaysEnabled = SavedDefaults.SunRaysEnabled
+			end
+			if typeof(SavedDefaults.BloomIntensity) == "number" then
+				State.Defaults.BloomIntensity = SavedDefaults.BloomIntensity
+			end
+			if typeof(SavedDefaults.BloomSize) == "number" then
+				State.Defaults.BloomSize = SavedDefaults.BloomSize
+			end
+			if typeof(SavedDefaults.BloomThreshold) == "number" then
+				State.Defaults.BloomThreshold = SavedDefaults.BloomThreshold
+			end
+			if typeof(SavedDefaults.BloomEnabled) == "boolean" then
+				State.Defaults.BloomEnabled = SavedDefaults.BloomEnabled
+			end
+			if typeof(SavedDefaults.DepthFarIntensity) == "number" then
+				State.Defaults.DepthFarIntensity = SavedDefaults.DepthFarIntensity
+			end
+			if typeof(SavedDefaults.DepthFocusDistance) == "number" then
+				State.Defaults.DepthFocusDistance = SavedDefaults.DepthFocusDistance
+			end
+			if typeof(SavedDefaults.DepthInFocusRadius) == "number" then
+				State.Defaults.DepthInFocusRadius = SavedDefaults.DepthInFocusRadius
+			end
+			if typeof(SavedDefaults.DepthNearIntensity) == "number" then
+				State.Defaults.DepthNearIntensity = SavedDefaults.DepthNearIntensity
+			end
+			if typeof(SavedDefaults.DepthEnabled) == "boolean" then
+				State.Defaults.DepthEnabled = SavedDefaults.DepthEnabled
+			end
+			if typeof(SavedDefaults.ColorSaturation) == "number" then
+				State.Defaults.ColorSaturation = SavedDefaults.ColorSaturation
+			end
+			if typeof(SavedDefaults.ColorBrightness) == "number" then
+				State.Defaults.ColorBrightness = SavedDefaults.ColorBrightness
+			end
+			if typeof(SavedDefaults.ColorTint) == "table" then
+				State.Defaults.ColorTint = Color3.fromRGB(SavedDefaults.ColorTint[1] * 255, SavedDefaults.ColorTint[2] * 255, SavedDefaults.ColorTint[3] * 255)
+			end
+			if typeof(SavedDefaults.ColorEnabled) == "boolean" then
+				State.Defaults.ColorEnabled = SavedDefaults.ColorEnabled
+			end
+			if typeof(SavedDefaults.BlurSize) == "number" then
+				State.Defaults.BlurSize = SavedDefaults.BlurSize
+			end
+			if typeof(SavedDefaults.BlurEnabled) == "boolean" then
+				State.Defaults.BlurEnabled = SavedDefaults.BlurEnabled
+			end
 		end
 		if Data.FullBright == true then
 			if State.Defaults.Brightness == nil then
@@ -1302,6 +1621,27 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 			Lighting.Ambient = Color3.fromRGB(255, 255, 255)
 			Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
 			Lighting.GlobalShadows = false
+		end
+		if Data.SunRays == true then
+			SetSunRays(true)
+		end
+		if Data.Bloom == true then
+			SetBloom(true)
+		end
+		if Data.Depth == true then
+			SetDepth(true)
+		end
+		if Data.LightingColor == true then
+			SetLightingColor(true)
+		end
+		if Data.Blur == true then
+			SetBlur(true)
+		end
+		if typeof(Data.ClockTimeValue) == "number" then
+			State.LightingTime.Value = Data.ClockTimeValue
+		end
+		if Data.LightingTime == true then
+			SetLightingTime(true)
 		end
 		if Data.AutoRejoin == true then
 			EnableAutoRejoin()
@@ -1427,6 +1767,8 @@ local function DestroyAll()
 			table.clear(State.Noclip.DisabledConnections)
 			for Part in State.Noclip.Modified do
 				Part.CanCollide = true
+				Part.CanQuery = true
+				Part.CanTouch = true
 			end
 			table.clear(State.Noclip.Modified)
 		end
@@ -1544,6 +1886,42 @@ local function DestroyAll()
 				Lighting.OutdoorAmbient = State.Defaults.OutdoorAmbient :: Color3
 				Lighting.GlobalShadows = State.Defaults.GlobalShadows :: boolean
 			end
+		end
+	end)
+
+	pcall(function()
+		if State.SunRays.Enabled then
+			SetSunRays(false)
+		end
+	end)
+
+	pcall(function()
+		if State.Bloom.Enabled then
+			SetBloom(false)
+		end
+	end)
+
+	pcall(function()
+		if State.Depth.Enabled then
+			SetDepth(false)
+		end
+	end)
+
+	pcall(function()
+		if State.LightingColor.Enabled then
+			SetLightingColor(false)
+		end
+	end)
+
+	pcall(function()
+		if State.Blur.Enabled then
+			SetBlur(false)
+		end
+	end)
+
+	pcall(function()
+		if State.LightingTime.Enabled then
+			SetLightingTime(false)
 		end
 	end)
 
@@ -1697,6 +2075,7 @@ local function DestroyAll()
 				State.AntiFling.Connection:Disconnect()
 				State.AntiFling.Connection = nil
 				State.AntiFling.LastSafe = nil
+				State.AntiFling.NoclipForced = false
 			end
 		end
 
@@ -1815,15 +2194,22 @@ RegisterCommand("noclip", {
 
 			if Target then
 				DisableNoclipConnections()
+				local LastNoclipCharacter: Model? = nil
 				State.Noclip.Connection = RunService.Stepped:Connect(function()
 					local Character = LocalPlayer.Character
 					if not Character then
 						return
 					end
+					if Character ~= LastNoclipCharacter then
+						LastNoclipCharacter = Character
+						DisableNoclipConnections()
+					end
 					for _, Part in Character:GetDescendants() do
-						if Part:IsA("BasePart") and Part.CanCollide then
+						if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
 							State.Noclip.Modified[Part] = true
 							Part.CanCollide = false
+							Part.CanQuery = false
+							Part.CanTouch = false
 						end
 					end
 				end)
@@ -1835,6 +2221,8 @@ RegisterCommand("noclip", {
 				RestoreNoclipConnections()
 				for Part in State.Noclip.Modified do
 					Part.CanCollide = true
+					Part.CanQuery = true
+					Part.CanTouch = true
 				end
 				table.clear(State.Noclip.Modified)
 			end
@@ -2173,15 +2561,22 @@ RegisterCommand("fly", {
 				if not State.Noclip.Enabled then
 					State.Noclip.Enabled = true
 					DisableNoclipConnections()
+					local LastNoclipCharacter: Model? = nil
 					State.Noclip.Connection = RunService.Stepped:Connect(function()
 						local NoclipCharacter = LocalPlayer.Character
 						if not NoclipCharacter then
 							return
 						end
+						if NoclipCharacter ~= LastNoclipCharacter then
+							LastNoclipCharacter = NoclipCharacter
+							DisableNoclipConnections()
+						end
 						for _, Part in NoclipCharacter:GetDescendants() do
-							if Part:IsA("BasePart") and Part.CanCollide then
+							if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
 								State.Noclip.Modified[Part] = true
 								Part.CanCollide = false
+								Part.CanQuery = false
+								Part.CanTouch = false
 							end
 						end
 					end)
@@ -2272,6 +2667,8 @@ RegisterCommand("fly", {
 					RestoreNoclipConnections()
 					for Part in State.Noclip.Modified do
 						Part.CanCollide = true
+						Part.CanQuery = true
+						Part.CanTouch = true
 					end
 					table.clear(State.Noclip.Modified)
 				end
@@ -2693,7 +3090,7 @@ RegisterCommand("removeskid", {
 	end,
 })
 
-RegisterCommand("fullbright", {
+RegisterCommand("lighting fullbright", {
 	description = "Fullbright",
 	arguments = function()
 		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
@@ -2730,6 +3127,175 @@ RegisterCommand("fullbright", {
 
 		SaveSettings()
 		return `Fullbright {(State.FullBright.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("lighting sunrays", {
+	description = "SunRays",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.SunRays.Enabled else Value
+
+		if Target ~= State.SunRays.Enabled then
+			SetSunRays(Target)
+			SaveSettings()
+		end
+
+		return `SunRays {(State.SunRays.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("lighting bloom", {
+	description = "Bloom",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.Bloom.Enabled else Value
+
+		if Target ~= State.Bloom.Enabled then
+			SetBloom(Target)
+			SaveSettings()
+		end
+
+		return `Bloom {(State.Bloom.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("lighting depth", {
+	description = "Depth",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.Depth.Enabled else Value
+
+		if Target ~= State.Depth.Enabled then
+			SetDepth(Target)
+			SaveSettings()
+		end
+
+		return `Depth {(State.Depth.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("lighting color", {
+	description = "Color",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.LightingColor.Enabled else Value
+
+		if Target ~= State.LightingColor.Enabled then
+			SetLightingColor(Target)
+			SaveSettings()
+		end
+
+		return `Color {(State.LightingColor.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("lighting blur", {
+	description = "Blur",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.Blur.Enabled else Value
+
+		if Target ~= State.Blur.Enabled then
+			SetBlur(Target)
+			SaveSettings()
+		end
+
+		return `Blur {(State.Blur.Enabled and "on" or "off")}`
+	end,
+})
+
+local function ParseClockTime(Text: string): number?
+	local Lowered = Text:lower():match("^%s*(.-)%s*$")
+	if not Lowered then
+		return nil
+	end
+
+	local Meridiem: string? = nil
+	local Suffix = Lowered:sub(-2)
+	if Suffix == "am" or Suffix == "pm" then
+		Meridiem = Suffix
+		Lowered = Lowered:sub(1, -3):match("^(.-)%s*$") :: string
+	end
+
+	local Hour: number
+	local Minute = 0
+
+	local ColonHour, ColonMinute = Lowered:match("^(%d+):(%d+)$")
+	if ColonHour then
+		Hour = tonumber(ColonHour) :: number
+		Minute = tonumber(ColonMinute) :: number
+	else
+		local Numeric = Lowered:match("^[%d%.]+$") and tonumber(Lowered)
+		if not Numeric then
+			return nil
+		end
+		Hour = math.floor(Numeric)
+		Minute = math.floor((Numeric - Hour) * 60 + 0.5)
+	end
+
+	if Minute < 0 or Minute > 59 then
+		return nil
+	end
+
+	if Meridiem then
+		if Hour < 1 or Hour > 12 then
+			return nil
+		end
+		if Meridiem == "am" then
+			if Hour == 12 then
+				Hour = 0
+			end
+		elseif Hour ~= 12 then
+			Hour += 12
+		end
+	elseif Hour < 0 or Hour > 23 then
+		return nil
+	end
+
+	return Hour + Minute / 60
+end
+
+RegisterCommand("lighting time", {
+	description = "ClockTime",
+	arguments = function()
+		return Centurion.optional(Centurion.args.string("value", "Time e.g. 14:30, 2:30pm, or off"))
+	end,
+	callback = function(Ctx, Value)
+		if Value == nil or Value:lower() == "off" then
+			if State.LightingTime.Enabled then
+				SetLightingTime(false)
+				SaveSettings()
+			end
+			return "ClockTime off"
+		end
+
+		local Parsed = ParseClockTime(Value)
+		if Parsed == nil then
+			Ctx.error(`'{Value}' is not a valid time (e.g. 14:30, 2:30pm, or 9am).`)
+			return
+		end
+
+		State.LightingTime.Value = Parsed
+		if not State.LightingTime.Enabled then
+			SetLightingTime(true)
+		end
+		Lighting.ClockTime = Parsed
+		SaveSettings()
+
+		local Hours = math.floor(Parsed)
+		local Minutes = math.floor((Parsed - Hours) * 60 + 0.5)
+		return string.format("ClockTime locked at %02d:%02d", Hours, Minutes)
 	end,
 })
 
@@ -3474,6 +4040,31 @@ RegisterCommand("antifling", {
 			State.AntiFling.Enabled = Target
 
 			if Target then
+				if not State.Noclip.Enabled then
+					State.Noclip.Enabled = true
+					State.AntiFling.NoclipForced = true
+					DisableNoclipConnections()
+					local LastNoclipCharacter: Model? = nil
+					State.Noclip.Connection = RunService.Stepped:Connect(function()
+						local NoclipCharacter = LocalPlayer.Character
+						if not NoclipCharacter then
+							return
+						end
+						if NoclipCharacter ~= LastNoclipCharacter then
+							LastNoclipCharacter = NoclipCharacter
+							DisableNoclipConnections()
+						end
+						for _, Part in NoclipCharacter:GetDescendants() do
+							if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
+								State.Noclip.Modified[Part] = true
+								Part.CanCollide = false
+								Part.CanQuery = false
+								Part.CanTouch = false
+							end
+						end
+					end)
+				end
+
 				State.AntiFling.PreConnection = RunService.PreSimulation:Connect(function()
 					local Character = LocalPlayer.Character
 					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -3481,7 +4072,7 @@ RegisterCommand("antifling", {
 						return
 					end
 					local Vel = Root.AssemblyLinearVelocity
-					if Vel.X <= 150 and Vel.X >= -150 and Vel.Y <= 150 and Vel.Y >= -150 and Vel.Z <= 150 and Vel.Z >= -150 then
+					if Vel.X <= 100 and Vel.X >= -100 and Vel.Y <= 150 and Vel.Y >= -100 and Vel.Z <= 100 and Vel.Z >= -100 then
 						State.AntiFling.LastSafe = Root.CFrame
 					end
 				end)
@@ -3506,6 +4097,24 @@ RegisterCommand("antifling", {
 					end
 				end)
 			else
+				if State.AntiFling.NoclipForced then
+					State.AntiFling.NoclipForced = false
+					if State.Noclip.Enabled then
+						State.Noclip.Enabled = false
+						if State.Noclip.Connection then
+							State.Noclip.Connection:Disconnect()
+							State.Noclip.Connection = nil
+						end
+						RestoreNoclipConnections()
+						for Part in State.Noclip.Modified do
+							Part.CanCollide = true
+							Part.CanQuery = true
+							Part.CanTouch = true
+						end
+						table.clear(State.Noclip.Modified)
+					end
+				end
+
 				if State.AntiFling.PreConnection then
 					State.AntiFling.PreConnection:Disconnect()
 					State.AntiFling.PreConnection = nil
