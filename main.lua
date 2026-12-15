@@ -54,7 +54,8 @@ local State = {
 
     Follow = {
         Target = nil :: Player?,
-        Connection = nil :: RBXScriptConnection?
+        Connection = nil :: RBXScriptConnection?,
+        RemovingConnection = nil :: RBXScriptConnection?
     },
 
     View = {
@@ -67,17 +68,24 @@ local State = {
     Glue = {
         Target = nil :: Player?,
         Connection = nil :: RBXScriptConnection?,
+        RemovingConnection = nil :: RBXScriptConnection?,
         Root = nil :: BasePart?,
         Character = nil :: Model?,
+        Humanoid = nil :: Humanoid?,
+        PreviousPlatformStand = false,
+        SimulationRadius = nil :: number?,
         TargetCharacter = nil :: Model?,
         TargetRoot = nil :: BasePart?,
         AppliedPart = nil :: BasePart?,
-        OriginalPart = nil :: BasePart?
+        OriginalPart = nil :: BasePart?,
+        OriginalRef = nil :: any
     },
 
     Fly = {
         Enabled = false,
         Speed = 50,
+        NoclipForced = false,
+        Humanoid = nil :: Humanoid?,
         YLevel = nil :: number?,
         Connection = nil :: RBXScriptConnection?,
         PlatformStandSaved = false,
@@ -140,6 +148,14 @@ local State = {
         Connection = nil :: RBXScriptConnection?
     },
 
+    Backflip = {
+        Enabled = false,
+        IsFlipping = false,
+        Connection = nil :: RBXScriptConnection?,
+        FlipConnection = nil :: RBXScriptConnection?,
+        Gyro = nil :: BodyGyro?
+    },
+
     AutoRejoin = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?,
@@ -158,6 +174,7 @@ local State = {
         Connection = nil :: RBXScriptConnection?,
         PreConnection = nil :: RBXScriptConnection?,
         LastSafe = nil :: CFrame?,
+        LastSafeRotation = nil :: CFrame?,
         NoclipForced = false
     },
 
@@ -528,6 +545,7 @@ local function SaveSettings()
 		LightingTime = State.LightingTime.Enabled,
 		ClockTimeValue = State.LightingTime.Value,
 		AutoRejoin = State.AutoRejoin.Enabled,
+		AntiFling = State.AntiFling.Enabled,
 		Defaults = {
 			HipHeight = State.Defaults.HipHeight,
 			WalkSpeed = State.Defaults.WalkSpeed,
@@ -1373,6 +1391,147 @@ local function SetLightingTime(Enabled: boolean)
 	State.LightingTime.Enabled = Enabled
 end
 
+local function DisableNoclipConnections()
+	if typeof(getconnections) ~= "function" or typeof(checkcaller) ~= "function" then
+		return
+	end
+
+	for _, Connection in getconnections(RunService.Stepped) do
+		if Connection.Function and not checkcaller(Connection.Function) then
+			Connection:Disable()
+			table.insert(State.Noclip.DisabledConnections, Connection)
+		end
+	end
+end
+
+local function RestoreNoclipConnections()
+	for _, Connection in State.Noclip.DisabledConnections do
+		Connection:Enable()
+	end
+	table.clear(State.Noclip.DisabledConnections)
+end
+
+local function EnableNoclip()
+	if State.Noclip.Enabled then
+		return
+	end
+
+	State.Noclip.Enabled = true
+	DisableNoclipConnections()
+
+	local LastNoclipCharacter: Model? = nil
+	State.Noclip.Connection = RunService.Stepped:Connect(function()
+		local Character = LocalPlayer.Character
+		if not Character then
+			return
+		end
+		if Character ~= LastNoclipCharacter then
+			LastNoclipCharacter = Character
+			table.clear(State.Noclip.Modified)
+			DisableNoclipConnections()
+		end
+		for _, Part in Character:GetDescendants() do
+			if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
+				State.Noclip.Modified[Part] = true
+				Part.CanCollide = false
+				Part.CanQuery = false
+				Part.CanTouch = false
+			end
+		end
+	end)
+end
+
+local function DisableNoclip()
+	if not State.Noclip.Enabled then
+		return
+	end
+
+	State.Noclip.Enabled = false
+	if State.Noclip.Connection then
+		State.Noclip.Connection:Disconnect()
+		State.Noclip.Connection = nil
+	end
+	RestoreNoclipConnections()
+
+	for Part in State.Noclip.Modified do
+		Part.CanCollide = true
+		Part.CanQuery = true
+		Part.CanTouch = true
+	end
+	table.clear(State.Noclip.Modified)
+end
+
+
+local function SetAntiFling(Enabled: boolean)
+	if Enabled then
+		if not State.Noclip.Enabled then
+			State.AntiFling.NoclipForced = true
+			EnableNoclip()
+		elseif State.Fly.NoclipForced then
+			State.AntiFling.NoclipForced = true
+		end
+
+		State.AntiFling.PreConnection = RunService.PreSimulation:Connect(function()
+			local Character = LocalPlayer.Character
+			local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not Root then
+				return
+			end
+			if State.AntiFling.NoclipForced and not State.Noclip.Enabled then
+				EnableNoclip()
+			end
+
+			local Vel = Root.AssemblyLinearVelocity
+			if Vel.X <= 100 and Vel.X >= -100 and Vel.Y <= 150 and Vel.Y >= -100 and Vel.Z <= 100 and Vel.Z >= -100 then
+				State.AntiFling.LastSafe = Root.CFrame
+				State.AntiFling.LastSafeRotation = Root.CFrame - Root.CFrame.Position
+			end
+		end)
+
+		State.AntiFling.Connection = RunService.PostSimulation:Connect(function()
+			local Character = LocalPlayer.Character
+			local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not Root then
+				return
+			end
+			local Vel = Root.AssemblyLinearVelocity
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid and not State.Fly.Enabled and Humanoid:GetState() == Enum.HumanoidStateType.Physics then
+				Humanoid.PlatformStand = false
+				Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+			if Vel.X > 150 or Vel.X < -150 or Vel.Y > 150 or Vel.Y < -150 or Vel.Z > 150 or Vel.Z < -150 then
+				Root.AssemblyLinearVelocity = Vector3.zero
+				Root.AssemblyAngularVelocity = Vector3.zero
+				if State.AntiFling.LastSafe ~= nil then
+					Root.CFrame = State.AntiFling.LastSafe
+				end
+				if State.AntiFling.LastSafeRotation ~= nil then
+					Root.CFrame = CFrame.new(Root.CFrame.Position) * State.AntiFling.LastSafeRotation
+				end
+			end
+		end)
+	else
+		if State.AntiFling.NoclipForced then
+			State.AntiFling.NoclipForced = false
+			DisableNoclip()
+		end
+
+		if State.AntiFling.PreConnection then
+			State.AntiFling.PreConnection:Disconnect()
+			State.AntiFling.PreConnection = nil
+		end
+		if State.AntiFling.Connection then
+			State.AntiFling.Connection:Disconnect()
+			State.AntiFling.Connection = nil
+		end
+		State.AntiFling.LastSafe = nil
+		State.AntiFling.LastSafeRotation = nil
+	end
+
+	State.AntiFling.Enabled = Enabled
+end
+
 local function QueueOnTeleport()
 	if typeof(queue_on_teleport) == "function" then
 		pcall(function()
@@ -1643,6 +1802,9 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 		if Data.LightingTime == true then
 			SetLightingTime(true)
 		end
+		if Data.AntiFling == true then
+			SetAntiFling(true)
+		end
 		if Data.AutoRejoin == true then
 			EnableAutoRejoin()
 		end
@@ -1728,7 +1890,16 @@ end))
 local function RegisterCommand(Name, Definition)
 	local Callback = Definition.callback
 	Definition.callback = function(Ctx, ...)
-		local Ok, Result = pcall(Callback, Ctx, ...)
+		local Packed = table.pack(...)
+		for i = 1, Packed.n do
+			local Arg = Packed[i]
+			if typeof(Arg) == "number" and Arg ~= Arg then
+				Ctx.error("NaN is not a valid value.")
+				return
+			end
+		end
+
+		local Ok, Result = pcall(Callback, Ctx, table.unpack(Packed, 1, Packed.n))
 		if not Ok then
 			Ctx.error(tostring(Result))
 			return
@@ -1747,6 +1918,7 @@ RegisterCommand("clear", {
 })
 
 local function DestroyAll()
+	SaveSettings()
 	pcall(function()
 		if State.RespawnConnection then
 			State.RespawnConnection:Disconnect()
@@ -1779,6 +1951,10 @@ local function DestroyAll()
 			State.Follow.Connection:Disconnect()
 			State.Follow.Connection = nil
 			State.Follow.Target = nil
+		end
+		if State.Follow.RemovingConnection then
+			State.Follow.RemovingConnection:Disconnect()
+			State.Follow.RemovingConnection = nil
 		end
 	end)
 
@@ -1821,21 +1997,54 @@ local function DestroyAll()
 				State.Glue.Connection:Disconnect()
 				State.Glue.Connection = nil
 			end
+			if State.Glue.RemovingConnection then
+				State.Glue.RemovingConnection:Disconnect()
+				State.Glue.RemovingConnection = nil
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
 			if State.Glue.Root and State.Glue.OriginalPart and typeof(sethiddenproperty) == "function" then
 				pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootPart", State.Glue.OriginalPart)
 			end
+			if State.Glue.Root and typeof(sethiddenproperty) == "function" then
+				if State.Glue.OriginalRef ~= nil then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", State.Glue.OriginalRef)
+				elseif State.Glue.OriginalPart and typeof(InstanceHandle and InstanceHandle.new) == "function" then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", InstanceHandle.new(State.Glue.OriginalPart))
+				end
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.CFrame = State.Glue.Root.CFrame
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
+			if State.Glue.Humanoid and State.Glue.Humanoid.Parent then
+				State.Glue.Humanoid.PlatformStand = State.Glue.PreviousPlatformStand
+			end
+			if State.Glue.SimulationRadius ~= nil then
+				pcall(function()
+					LocalPlayer.SimulationRadius = State.Glue.SimulationRadius :: number
+				end)
+			end
 			State.Glue.Root = nil
 			State.Glue.Character = nil
+			State.Glue.Humanoid = nil
+			State.Glue.PreviousPlatformStand = false
+			State.Glue.SimulationRadius = nil
 			State.Glue.TargetCharacter = nil
 			State.Glue.TargetRoot = nil
 			State.Glue.AppliedPart = nil
 			State.Glue.OriginalPart = nil
+			State.Glue.OriginalRef = nil
 		end
 	end)
 
 	pcall(function()
 		if State.Fly.Enabled then
 			State.Fly.Enabled = false
+			State.Fly.NoclipForced = false
 			State.Fly.YLevel = nil
 			if State.Fly.Connection then
 				State.Fly.Connection:Disconnect()
@@ -1851,6 +2060,7 @@ local function DestroyAll()
 					end)
 				end
 				State.Fly.PlatformStandSaved = false
+				State.Fly.Humanoid = nil
 			end
 		end
 	end)
@@ -1954,6 +2164,31 @@ local function DestroyAll()
 				State.InfJump.Connection = nil
 			end
 		end
+	end)
+
+	pcall(function()
+		if State.Backflip.Connection then
+			State.Backflip.Connection:Disconnect()
+			State.Backflip.Connection = nil
+		end
+		if State.Backflip.FlipConnection then
+			State.Backflip.FlipConnection:Disconnect()
+			State.Backflip.FlipConnection = nil
+		end
+		if State.Backflip.Gyro then
+			State.Backflip.Gyro:Destroy()
+			State.Backflip.Gyro = nil
+		end
+		if State.Backflip.IsFlipping then
+			State.Backflip.IsFlipping = false
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Humanoid.AutoRotate = true
+				Humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+			end
+		end
+		State.Backflip.Enabled = false
 	end)
 
 	pcall(function()
@@ -2075,6 +2310,7 @@ local function DestroyAll()
 				State.AntiFling.Connection:Disconnect()
 				State.AntiFling.Connection = nil
 				State.AntiFling.LastSafe = nil
+				State.AntiFling.LastSafeRotation = nil
 				State.AntiFling.NoclipForced = false
 			end
 		end
@@ -2161,25 +2397,44 @@ RegisterCommand("destroy", {
 	end,
 })
 
-local function DisableNoclipConnections()
-	if typeof(getconnections) ~= "function" or typeof(checkcaller) ~= "function" then
-		return
-	end
-
-	for _, Connection in getconnections(RunService.Stepped) do
-		if Connection.Function and not checkcaller(Connection.Function) then
-			Connection:Disable()
-			table.insert(State.Noclip.DisabledConnections, Connection)
+RegisterCommand("dex", {
+	description = "Dex",
+	callback = function(Ctx)
+		local Chunk, Err = loadstring(game:HttpGet("https://github.com/AZYsGithub/DexPlusPlus/releases/download/stable-3.0/out.lua"))
+		if not Chunk then
+			Ctx.error(tostring(Err))
+			return
 		end
-	end
-end
+		task.spawn(Chunk)
+		return "Dex loading..."
+	end,
+})
 
-local function RestoreNoclipConnections()
-	for _, Connection in State.Noclip.DisabledConnections do
-		Connection:Enable()
-	end
-	table.clear(State.Noclip.DisabledConnections)
-end
+RegisterCommand("cobalt", {
+	description = "Cobalt",
+	callback = function(Ctx)
+		local Chunk, Err = loadstring(game:HttpGet("https://gitlab.com/upio/cobalt/-/releases/permalink/latest/downloads/Cobalt.luau"))
+		if not Chunk then
+			Ctx.error(tostring(Err))
+			return
+		end
+		Chunk()
+		return "Cobalt loading..."
+	end,
+})
+
+RegisterCommand("iy", {
+	description = "Infinite Yield",
+	callback = function(Ctx)
+		local Chunk, Err = loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))
+		if not Chunk then
+			Ctx.error(tostring(Err))
+			return
+		end
+		Chunk()
+		return "Infinite Yield loading..."
+	end,
+})
 
 RegisterCommand("noclip", {
 	description = "Noclip",
@@ -2190,41 +2445,20 @@ RegisterCommand("noclip", {
 		local Target = if Value == nil then not State.Noclip.Enabled else Value
 
 		if Target ~= State.Noclip.Enabled then
-			State.Noclip.Enabled = Target
+			if not Target then
+				if State.AntiFling.Enabled then
+					Ctx.error("Noclip is forced on by AntiFling.")
+					return
+				elseif State.Fly.Enabled then
+					Ctx.error("Noclip is forced on by Fly.")
+					return
+				end
+			end
 
 			if Target then
-				DisableNoclipConnections()
-				local LastNoclipCharacter: Model? = nil
-				State.Noclip.Connection = RunService.Stepped:Connect(function()
-					local Character = LocalPlayer.Character
-					if not Character then
-						return
-					end
-					if Character ~= LastNoclipCharacter then
-						LastNoclipCharacter = Character
-						DisableNoclipConnections()
-					end
-					for _, Part in Character:GetDescendants() do
-						if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
-							State.Noclip.Modified[Part] = true
-							Part.CanCollide = false
-							Part.CanQuery = false
-							Part.CanTouch = false
-						end
-					end
-				end)
+				EnableNoclip()
 			else
-				if State.Noclip.Connection then
-					State.Noclip.Connection:Disconnect()
-					State.Noclip.Connection = nil
-				end
-				RestoreNoclipConnections()
-				for Part in State.Noclip.Modified do
-					Part.CanCollide = true
-					Part.CanQuery = true
-					Part.CanTouch = true
-				end
-				table.clear(State.Noclip.Modified)
+				DisableNoclip()
 			end
 		end
 
@@ -2243,6 +2477,10 @@ RegisterCommand("follow", {
 				State.Follow.Connection:Disconnect()
 				State.Follow.Connection = nil
 			end
+			if State.Follow.RemovingConnection then
+				State.Follow.RemovingConnection:Disconnect()
+				State.Follow.RemovingConnection = nil
+			end
 			State.Follow.Target = nil
 			return "Follow off"
 		end
@@ -2251,6 +2489,16 @@ RegisterCommand("follow", {
 			State.Follow.Connection:Disconnect()
 			State.Follow.Connection = nil
 		end
+		if Target == LocalPlayer then
+			Ctx.error("You can't follow yourself.")
+			return
+		end
+
+		if State.Follow.RemovingConnection then
+			State.Follow.RemovingConnection:Disconnect()
+			State.Follow.RemovingConnection = nil
+		end
+
 		State.Follow.Target = Target
 		State.Follow.Connection = RunService.Heartbeat:Connect(function()
 			local Character = LocalPlayer.Character
@@ -2265,6 +2513,22 @@ RegisterCommand("follow", {
 				Root.AssemblyLinearVelocity = Vector3.zero
 			end
 		end)
+		State.Follow.RemovingConnection = Players.PlayerRemoving:Connect(function(Player)
+			if Player ~= Target then
+				return
+			end
+
+			if State.Follow.Connection then
+				State.Follow.Connection:Disconnect()
+				State.Follow.Connection = nil
+			end
+			if State.Follow.RemovingConnection then
+				State.Follow.RemovingConnection:Disconnect()
+				State.Follow.RemovingConnection = nil
+			end
+			State.Follow.Target = nil
+		end)
+
 		return `Following {Target.Name}`
 	end,
 })
@@ -2332,6 +2596,10 @@ RegisterCommand("view", {
 		end
 
 		State.View.Connection = Target.CharacterAdded:Connect(function(NewCharacter)
+			local Camera = workspace.CurrentCamera
+			if not Camera then
+				return
+			end
 			local NewHumanoid = NewCharacter:WaitForChild("Humanoid", 5)
 			if NewHumanoid then
 				Camera.CameraSubject = NewHumanoid
@@ -2340,6 +2608,10 @@ RegisterCommand("view", {
 
 		State.View.OwnConnection = LocalPlayer.CharacterAdded:Connect(function(NewCharacter)
 			task.defer(function()
+				local Camera = workspace.CurrentCamera
+				if not Camera then
+					return
+				end
 				if State.View.Target == nil then
 					local NewHumanoid = NewCharacter:WaitForChild("Humanoid", 5)
 					local SavedSubject = State.Defaults.CameraSubject
@@ -2377,6 +2649,11 @@ RegisterCommand("view", {
 			if Player ~= Target then
 				return
 			end
+			local Camera = workspace.CurrentCamera
+			if not Camera then
+				return
+			end
+
 			State.View.Target = nil
 			if State.View.Connection then
 				State.View.Connection:Disconnect()
@@ -2480,15 +2757,48 @@ RegisterCommand("glue", {
 				State.Glue.Connection:Disconnect()
 				State.Glue.Connection = nil
 			end
+			
+			if State.Glue.RemovingConnection then
+				State.Glue.RemovingConnection:Disconnect()
+				State.Glue.RemovingConnection = nil
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
 			if State.Glue.Root and State.Glue.OriginalPart and typeof(sethiddenproperty) == "function" then
 				sethiddenproperty(State.Glue.Root, "PhysicsRepRootPart", State.Glue.OriginalPart)
 			end
+			if State.Glue.Root and typeof(sethiddenproperty) == "function" then
+				if State.Glue.OriginalRef ~= nil then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", State.Glue.OriginalRef)
+				elseif State.Glue.OriginalPart and typeof(InstanceHandle and InstanceHandle.new) == "function" then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", InstanceHandle.new(State.Glue.OriginalPart))
+				end
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.CFrame = State.Glue.Root.CFrame
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
+			if State.Glue.Humanoid and State.Glue.Humanoid.Parent then
+				State.Glue.Humanoid.PlatformStand = State.Glue.PreviousPlatformStand
+			end
+			if State.Glue.SimulationRadius ~= nil then
+				pcall(function()
+					LocalPlayer.SimulationRadius = State.Glue.SimulationRadius :: number
+				end)
+			end
 			State.Glue.Root = nil
 			State.Glue.Character = nil
+			State.Glue.Humanoid = nil
+			State.Glue.PreviousPlatformStand = false
+			State.Glue.SimulationRadius = nil
 			State.Glue.TargetCharacter = nil
 			State.Glue.TargetRoot = nil
 			State.Glue.AppliedPart = nil
 			State.Glue.OriginalPart = nil
+			State.Glue.OriginalRef = nil
 			return "Glue off"
 		end
 
@@ -2496,20 +2806,41 @@ RegisterCommand("glue", {
 			State.Glue.Connection:Disconnect()
 			State.Glue.Connection = nil
 		end
+		if State.Glue.RemovingConnection then
+			State.Glue.RemovingConnection:Disconnect()
+			State.Glue.RemovingConnection = nil
+		end
+
 		State.Glue.Target = Target
 		State.Glue.AppliedPart = nil
 
 		local SetHidden = sethiddenproperty
-		State.Glue.Connection = RunService.Stepped:Connect(function()
+		local GlueHandle: any = nil
+		local GlueHandlePart: BasePart? = nil
+		State.Glue.Connection = RunService.PreSimulation:Connect(function()
 			local Character = LocalPlayer.Character
 			if Character ~= State.Glue.Character then
 				State.Glue.Character = Character
 				State.Glue.Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				State.Glue.Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+				if State.Glue.Humanoid then
+					State.Glue.PreviousPlatformStand = State.Glue.Humanoid.PlatformStand
+				end
 				State.Glue.AppliedPart = nil
+				if State.Glue.SimulationRadius == nil then
+					State.Glue.SimulationRadius = LocalPlayer.SimulationRadius
+				end
+				pcall(function()
+					LocalPlayer.SimulationRadius = math.huge
+				end)
 				if State.Glue.Root and typeof(gethiddenproperty) == "function" then
 					local Ok, Original = pcall(gethiddenproperty, State.Glue.Root, "PhysicsRepRootPart")
 					if Ok and typeof(Original) == "Instance" then
 						State.Glue.OriginalPart = Original :: BasePart
+					end
+					local OkRef, OriginalRef = pcall(gethiddenproperty, State.Glue.Root, "PhysicsRepRootRef")
+					if OkRef then
+						State.Glue.OriginalRef = OriginalRef
 					end
 				end
 			end
@@ -2526,14 +2857,103 @@ RegisterCommand("glue", {
 				return
 			end
 
-			if typeof(SetHidden) == "function" and State.Glue.AppliedPart ~= TargetPart then
-				if pcall(SetHidden, Root, "PhysicsRepRootPart", TargetPart) then
-					State.Glue.AppliedPart = TargetPart
+			if State.Glue.Humanoid and State.Glue.Humanoid.Parent and not State.Glue.Humanoid.PlatformStand then
+				State.Glue.Humanoid.PlatformStand = true
+			end
+
+			local GlueOffset = TargetPart.CFrame.LookVector * 2
+			Root.CFrame = CFrame.new(TargetPart.Position - GlueOffset) * (TargetPart.CFrame - TargetPart.CFrame.Position)
+			Root.AssemblyLinearVelocity = Vector3.zero
+			Root.AssemblyAngularVelocity = Vector3.zero
+
+			local RepNeedsApply = State.Glue.AppliedPart ~= TargetPart
+			if not RepNeedsApply and typeof(gethiddenproperty) == "function" then
+				local OkPart, CurrentPart = pcall(gethiddenproperty, Root, "PhysicsRepRootPart")
+				local OkRef, CurrentRef = pcall(gethiddenproperty, Root, "PhysicsRepRootRef")
+				if (OkPart and CurrentPart ~= TargetPart) or (OkRef and CurrentRef == nil and GlueHandle ~= nil) then
+					RepNeedsApply = true
 				end
 			end
 
-			Root.CFrame = TargetPart.CFrame
-			Root.AssemblyLinearVelocity = TargetPart.AssemblyLinearVelocity
+			if RepNeedsApply and typeof(SetHidden) == "function" then
+				if State.Glue.OriginalPart then
+					pcall(SetHidden, Root, "PhysicsRepRootPart", State.Glue.OriginalPart)
+				end
+				if State.Glue.OriginalRef ~= nil then
+					pcall(SetHidden, Root, "PhysicsRepRootRef", State.Glue.OriginalRef)
+				end
+
+				if typeof(InstanceHandle and InstanceHandle.new) == "function" then
+					if GlueHandlePart ~= TargetPart or GlueHandle == nil then
+						local Ok, Handle = pcall(InstanceHandle.new, TargetPart)
+						GlueHandle = if Ok then Handle else nil
+						GlueHandlePart = if Ok and Handle ~= nil then TargetPart else nil
+					end
+					if GlueHandle ~= nil then
+						pcall(SetHidden, Root, "PhysicsRepRootRef", GlueHandle)
+					end
+				end
+				if pcall(SetHidden, Root, "PhysicsRepRootPart", TargetPart) then
+					State.Glue.AppliedPart = TargetPart
+				end
+
+				Root.CFrame = CFrame.new(TargetPart.Position - GlueOffset) * (TargetPart.CFrame - TargetPart.CFrame.Position)
+				Root.AssemblyLinearVelocity = Vector3.zero
+				Root.AssemblyAngularVelocity = Vector3.zero
+			end
+		end)
+
+		State.Glue.RemovingConnection = Players.PlayerRemoving:Connect(function(Player)
+			if Player ~= Target then
+				return
+			end
+
+			State.Glue.Target = nil
+			if State.Glue.Connection then
+				State.Glue.Connection:Disconnect()
+				State.Glue.Connection = nil
+			end
+			if State.Glue.RemovingConnection then
+				State.Glue.RemovingConnection:Disconnect()
+				State.Glue.RemovingConnection = nil
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
+			if State.Glue.Root and State.Glue.OriginalPart and typeof(sethiddenproperty) == "function" then
+				sethiddenproperty(State.Glue.Root, "PhysicsRepRootPart", State.Glue.OriginalPart)
+			end
+			if State.Glue.Root and typeof(sethiddenproperty) == "function" then
+				if State.Glue.OriginalRef ~= nil then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", State.Glue.OriginalRef)
+				elseif State.Glue.OriginalPart and typeof(InstanceHandle and InstanceHandle.new) == "function" then
+					pcall(sethiddenproperty, State.Glue.Root, "PhysicsRepRootRef", InstanceHandle.new(State.Glue.OriginalPart))
+				end
+			end
+			if State.Glue.Root and State.Glue.Root.Parent then
+				State.Glue.Root.CFrame = State.Glue.Root.CFrame
+				State.Glue.Root.AssemblyLinearVelocity = Vector3.zero
+				State.Glue.Root.AssemblyAngularVelocity = Vector3.zero
+			end
+			if State.Glue.Humanoid and State.Glue.Humanoid.Parent then
+				State.Glue.Humanoid.PlatformStand = State.Glue.PreviousPlatformStand
+			end
+			if State.Glue.SimulationRadius ~= nil then
+				pcall(function()
+					LocalPlayer.SimulationRadius = State.Glue.SimulationRadius :: number
+				end)
+			end
+			State.Glue.Root = nil
+			State.Glue.Character = nil
+			State.Glue.Humanoid = nil
+			State.Glue.PreviousPlatformStand = false
+			State.Glue.SimulationRadius = nil
+			State.Glue.TargetCharacter = nil
+			State.Glue.TargetRoot = nil
+			State.Glue.AppliedPart = nil
+			State.Glue.OriginalPart = nil
+			State.Glue.OriginalRef = nil
 		end)
 
 		return `Glued to {Target.Name}`
@@ -2559,27 +2979,10 @@ RegisterCommand("fly", {
 
 			if Target then
 				if not State.Noclip.Enabled then
-					State.Noclip.Enabled = true
-					DisableNoclipConnections()
-					local LastNoclipCharacter: Model? = nil
-					State.Noclip.Connection = RunService.Stepped:Connect(function()
-						local NoclipCharacter = LocalPlayer.Character
-						if not NoclipCharacter then
-							return
-						end
-						if NoclipCharacter ~= LastNoclipCharacter then
-							LastNoclipCharacter = NoclipCharacter
-							DisableNoclipConnections()
-						end
-						for _, Part in NoclipCharacter:GetDescendants() do
-							if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
-								State.Noclip.Modified[Part] = true
-								Part.CanCollide = false
-								Part.CanQuery = false
-								Part.CanTouch = false
-							end
-						end
-					end)
+					State.Fly.NoclipForced = true
+					EnableNoclip()
+				elseif State.AntiFling.NoclipForced then
+					State.Fly.NoclipForced = true
 				end
 
 				State.Fly.Connection = RunService.PreSimulation:Connect(function(Dt)
@@ -2594,6 +2997,10 @@ RegisterCommand("fly", {
 					if not Root then
 						State.Fly.YLevel = nil
 						return
+					end
+
+					if State.Fly.NoclipForced and not State.Noclip.Enabled then
+						EnableNoclip()
 					end
 
 					if not State.Fly.YLevel then
@@ -2641,7 +3048,8 @@ RegisterCommand("fly", {
 					Root.CFrame += Move * State.Fly.Speed * Dt
 					Root.CFrame += Vector3.new(0, State.Fly.YLevel - Root.Position.Y, 0)
 					local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-					if Humanoid and not State.Fly.PlatformStandSaved then
+					if Humanoid and State.Fly.Humanoid ~= Humanoid then
+						State.Fly.Humanoid = Humanoid
 						State.Fly.PreviousPlatformStand = Humanoid.PlatformStand
 						State.Fly.PlatformStandSaved = true
 					end
@@ -2658,19 +3066,9 @@ RegisterCommand("fly", {
 					State.Fly.Connection:Disconnect()
 					State.Fly.Connection = nil
 				end
-				if State.Noclip.Enabled then
-					State.Noclip.Enabled = false
-					if State.Noclip.Connection then
-						State.Noclip.Connection:Disconnect()
-						State.Noclip.Connection = nil
-					end
-					RestoreNoclipConnections()
-					for Part in State.Noclip.Modified do
-						Part.CanCollide = true
-						Part.CanQuery = true
-						Part.CanTouch = true
-					end
-					table.clear(State.Noclip.Modified)
+				if State.Fly.NoclipForced then
+					State.Fly.NoclipForced = false
+					DisableNoclip()
 				end
 
 				if State.Fly.PlatformStandSaved then
@@ -3346,6 +3744,105 @@ RegisterCommand("infjump", {
 		end
 
 		return `InfJump {(State.InfJump.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("backflip", {
+	description = "Backflip",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.Backflip.Enabled else Value
+
+		if Target ~= State.Backflip.Enabled then
+			State.Backflip.Enabled = Target
+
+			if Target then
+				State.Backflip.Connection = UserInputService.JumpRequest:Connect(function()
+					if State.Backflip.IsFlipping then
+						return
+					end
+
+					local Character = LocalPlayer.Character
+					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+					if not Humanoid or Humanoid.Health <= 0 then
+						return
+					end
+					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if not Root then
+						return
+					end
+					if workspace.Gravity <= 0 then
+						return
+					end
+
+					local JumpVelocity = if Humanoid.UseJumpPower then Humanoid.JumpPower else math.sqrt(2 * workspace.Gravity * Humanoid.JumpHeight)
+					local TotalAirTime = (2 * JumpVelocity / workspace.Gravity) - 0.05
+					if TotalAirTime <= 0 then
+						return
+					end
+
+					local Look = Root.CFrame.LookVector
+					Look = Vector3.new(Look.X, 0, Look.Z)
+					local Move = Humanoid.MoveDirection
+					Move = Vector3.new(Move.X, 0, Move.Z)
+					local ForwardAmount = if Look.Magnitude > 0 and Move.Magnitude > 0 then Move.Unit:Dot(Look.Unit) else 0
+					local FlipDirection = if ForwardAmount < 0 then 1 else -1
+
+					State.Backflip.IsFlipping = true
+					Humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+
+					local BodyGyro = Instance.new("BodyGyro")
+					BodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+					BodyGyro.P = 1000000
+					BodyGyro.D = 500
+					BodyGyro.CFrame = Root.CFrame
+					BodyGyro.Parent = Root
+					State.Backflip.Gyro = BodyGyro
+
+					local StartCFrame = Root.CFrame
+					local Elapsed = 0
+					State.Backflip.FlipConnection = RunService.Heartbeat:Connect(function(Dt)
+						if not Character.Parent or not Root.Parent or not BodyGyro.Parent then
+							if State.Backflip.FlipConnection then
+								State.Backflip.FlipConnection:Disconnect()
+								State.Backflip.FlipConnection = nil
+							end
+							State.Backflip.IsFlipping = false
+							State.Backflip.Gyro = nil
+							return
+						end
+
+						Humanoid.AutoRotate = false
+						Elapsed += Dt
+
+						if Elapsed >= TotalAirTime then
+							if State.Backflip.FlipConnection then
+								State.Backflip.FlipConnection:Disconnect()
+								State.Backflip.FlipConnection = nil
+							end
+							BodyGyro:Destroy()
+							State.Backflip.Gyro = nil
+							State.Backflip.IsFlipping = false
+							Humanoid.AutoRotate = true
+							Humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not State.Backflip.Enabled)
+							return
+						end
+
+						local CurrentAngle = math.rad(360) * (Elapsed / TotalAirTime) * FlipDirection
+						BodyGyro.CFrame = StartCFrame * CFrame.Angles(CurrentAngle, 0, 0)
+					end)
+				end)
+			else
+				if State.Backflip.Connection then
+					State.Backflip.Connection:Disconnect()
+					State.Backflip.Connection = nil
+				end
+			end
+		end
+
+		return `Backflip {(State.Backflip.Enabled and "on" or "off")}`
 	end,
 })
 
@@ -4037,94 +4534,8 @@ RegisterCommand("antifling", {
 		local Target = if Value == nil then not State.AntiFling.Enabled else Value
 
 		if Target ~= State.AntiFling.Enabled then
-			State.AntiFling.Enabled = Target
-
-			if Target then
-				if not State.Noclip.Enabled then
-					State.Noclip.Enabled = true
-					State.AntiFling.NoclipForced = true
-					DisableNoclipConnections()
-					local LastNoclipCharacter: Model? = nil
-					State.Noclip.Connection = RunService.Stepped:Connect(function()
-						local NoclipCharacter = LocalPlayer.Character
-						if not NoclipCharacter then
-							return
-						end
-						if NoclipCharacter ~= LastNoclipCharacter then
-							LastNoclipCharacter = NoclipCharacter
-							DisableNoclipConnections()
-						end
-						for _, Part in NoclipCharacter:GetDescendants() do
-							if Part:IsA("BasePart") or Part:IsA("Part") or Part:IsA("MeshPart") then
-								State.Noclip.Modified[Part] = true
-								Part.CanCollide = false
-								Part.CanQuery = false
-								Part.CanTouch = false
-							end
-						end
-					end)
-				end
-
-				State.AntiFling.PreConnection = RunService.PreSimulation:Connect(function()
-					local Character = LocalPlayer.Character
-					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if not Root then
-						return
-					end
-					local Vel = Root.AssemblyLinearVelocity
-					if Vel.X <= 100 and Vel.X >= -100 and Vel.Y <= 150 and Vel.Y >= -100 and Vel.Z <= 100 and Vel.Z >= -100 then
-						State.AntiFling.LastSafe = Root.CFrame
-					end
-				end)
-
-				State.AntiFling.Connection = RunService.PostSimulation:Connect(function()
-					local Character = LocalPlayer.Character
-					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if not Root then
-						return
-					end
-					local Vel = Root.AssemblyLinearVelocity
-					local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
-					if Humanoid and not State.Fly.Enabled and Humanoid:GetState() == Enum.HumanoidStateType.Physics then
-						Humanoid.PlatformStand = false
-						Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-					end
-					if Vel.X > 150 or Vel.X < -150 or Vel.Y > 150 or Vel.Y < -150 or Vel.Z > 150 or Vel.Z < -150 then
-						Root.AssemblyLinearVelocity = Vector3.zero
-						if State.AntiFling.LastSafe ~= nil then
-							Root.CFrame = State.AntiFling.LastSafe
-						end
-					end
-				end)
-			else
-				if State.AntiFling.NoclipForced then
-					State.AntiFling.NoclipForced = false
-					if State.Noclip.Enabled then
-						State.Noclip.Enabled = false
-						if State.Noclip.Connection then
-							State.Noclip.Connection:Disconnect()
-							State.Noclip.Connection = nil
-						end
-						RestoreNoclipConnections()
-						for Part in State.Noclip.Modified do
-							Part.CanCollide = true
-							Part.CanQuery = true
-							Part.CanTouch = true
-						end
-						table.clear(State.Noclip.Modified)
-					end
-				end
-
-				if State.AntiFling.PreConnection then
-					State.AntiFling.PreConnection:Disconnect()
-					State.AntiFling.PreConnection = nil
-				end
-				if State.AntiFling.Connection then
-					State.AntiFling.Connection:Disconnect()
-					State.AntiFling.Connection = nil
-				end
-				State.AntiFling.LastSafe = nil
-			end
+			SetAntiFling(Target)
+			SaveSettings()
 		end
 
 		return `AntiFling {(Target and "on" or "off")}`
@@ -4277,3 +4688,6 @@ RegisterCommand("setpos", {
 if typeof(getgenv) == "function" then
 	getgenv().__centurion_loader_destroy = DestroyAll
 end
+
+
+
