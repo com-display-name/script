@@ -194,6 +194,11 @@ local State = {
         Connection = nil :: RBXScriptConnection?
     },
 
+    HeadSit = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?
+    },
+
     NoVoid = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?
@@ -2695,6 +2700,14 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		State.HeadSit.Enabled = false
+		if State.HeadSit.Connection then
+			State.HeadSit.Connection:Disconnect()
+			State.HeadSit.Connection = nil
+		end
+	end)
+
+	pcall(function()
 		if State.ClickTP.Enabled then
 			State.ClickTP.Enabled = false
 			if State.ClickTP.Connection then
@@ -3470,9 +3483,14 @@ RegisterCommand("jump", {
 RegisterCommand("glue", {
 	description = "Stick to a player",
 	arguments = function()
-		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player")),
+			Centurion.optional(Centurion.args.number("offset", "Distance behind the player"))
 	end,
-	callback = function(Ctx, Target)
+	callback = function(Ctx, Target, Offset)
+		if Offset ~= nil then
+			State.Glue.Offset = Offset
+		end
+
 		if Target == nil then
 			State.Glue.Target = nil
 			if State.Glue.Connection then
@@ -5671,6 +5689,55 @@ RegisterCommand("sit", {
 		local Target = if Value == nil then not Humanoid.Sit else Value
 		Humanoid.Sit = Target
 		return `Sit {(Target and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("headsit", {
+	description = "Sit on a player's head",
+	arguments = function()
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player"))
+	end,
+	callback = function(Ctx, Target)
+		if Target == nil then
+			if State.HeadSit.Connection then
+				State.HeadSit.Connection:Disconnect()
+				State.HeadSit.Connection = nil
+				State.HeadSit.Enabled = false
+				return "HeadSit off"
+			end
+			return "HeadSit off"
+		end
+
+		if Target == LocalPlayer then
+			Ctx.error("You cannot headsit yourself.")
+			return
+		end
+
+		if State.HeadSit.Connection then
+			State.HeadSit.Connection:Disconnect()
+			State.HeadSit.Connection = nil
+		end
+
+		State.HeadSit.Enabled = true
+		State.HeadSit.Connection = RunService.PreSimulation:Connect(function()
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local TargetCharacter = Target.Character
+			local Head = TargetCharacter and TargetCharacter:FindFirstChild("Head") :: BasePart?
+			if not Humanoid or not Root or not Head or Humanoid.Health <= 0 then
+				return
+			end
+
+			Root.CFrame = CFrame.new(Head.Position + Vector3.new(0, 2, 0)) * (Head.CFrame - Head.CFrame.Position)
+			Root.AssemblyLinearVelocity = Vector3.zero
+			Root.AssemblyAngularVelocity = Vector3.zero
+			if not Humanoid.Sit then
+				Humanoid.Sit = true
+			end
+		end)
+
+		return `HeadSitting on {Target.Name}`
 	end,
 })
 
