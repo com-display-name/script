@@ -278,6 +278,7 @@ local State = {
     LogCharacterConnections = {} :: { [Player]: RBXScriptConnection },
     LogDiedConnections = {} :: { [Player]: RBXScriptConnection },
     LogWatchConnections = {} :: { RBXScriptConnection },
+    LogsAutoSave = false,
 
     Prefix = ".",
     ChatConnections = {} :: { RBXScriptConnection },
@@ -677,6 +678,7 @@ local function SaveSettings()
 	end
 	local SettingsData = {
 		Prefix = State.Prefix,
+		LogsAutoSave = State.LogsAutoSave,
 		ESP = {
 			Enabled = State.ESP.Enabled,
 			Name = State.ESP.Name,
@@ -1978,6 +1980,9 @@ if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile("C
 		if typeof(Data.Prefix) == "string" and #Data.Prefix == 1 then
 			State.Prefix = Data.Prefix
 		end
+		if Data.LogsAutoSave == true then
+			State.LogsAutoSave = true
+		end
 		if typeof(Data.ESP) == "table" then
 			if typeof(Data.ESP.Enabled) == "boolean" then
 				State.ESP.Enabled = Data.ESP.Enabled
@@ -2199,10 +2204,39 @@ State.SkidWatch = Players.PlayerAdded:Connect(function(Player)
 	end
 end)
 
-local function PushLog(List: { string }, Player: Player)
+local LogFiles = {
+	Join = "Centurion/Logs_Join.json",
+	Death = "Centurion/Logs_Death.json",
+	Leave = "Centurion/Logs_Leave.json",
+}
+
+local function SaveLog(Name: string, List: { string })
+	if typeof(writefile) ~= "function" then
+		return
+	end
+	if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder("Centurion") then
+		makefolder("Centurion")
+	end
+	local Path = (LogFiles :: any)[Name]
+	if Path then
+		pcall(writefile, Path, HttpService:JSONEncode(List))
+	end
+end
+
+local function SaveAllLogs()
+	for Name, List in State.Logs do
+		SaveLog(Name, List)
+	end
+end
+
+local function PushLog(Name: string, Player: Player)
+	local List: { string } = (State.Logs :: any)[Name]
 	table.insert(List, `@{Player.Name} ({Player.DisplayName}) {Player.UserId}`)
 	while #List > 20 do
 		table.remove(List, 1)
+	end
+	if State.LogsAutoSave then
+		SaveLog(Name, List)
 	end
 end
 
@@ -2220,7 +2254,7 @@ local function WatchPlayerDeaths(Player: Player)
 		end
 
 		State.LogDiedConnections[Player] = Humanoid.Died:Connect(function()
-			PushLog(State.Logs.Death, Player)
+			PushLog("Death", Player)
 		end)
 	end
 
@@ -2233,17 +2267,27 @@ local function WatchPlayerDeaths(Player: Player)
 end
 
 for _, Player in Players:GetPlayers() do
-	PushLog(State.Logs.Join, Player)
+	PushLog("Join", Player)
 	WatchPlayerDeaths(Player)
 end
 
 table.insert(State.LogWatchConnections, Players.PlayerAdded:Connect(function(Player)
-	PushLog(State.Logs.Join, Player)
+	PushLog("Join", Player)
 	WatchPlayerDeaths(Player)
 end))
 
+table.insert(State.LogWatchConnections, LocalPlayer.AncestryChanged:Connect(function(_, Parent)
+	if Parent == nil and State.LogsAutoSave then
+		SaveAllLogs()
+	end
+end))
+
 table.insert(State.LogWatchConnections, Players.PlayerRemoving:Connect(function(Player)
-	PushLog(State.Logs.Leave, Player)
+	PushLog("Leave", Player)
+
+	if Player == LocalPlayer and State.LogsAutoSave then
+		SaveAllLogs()
+	end
 
 	local CharacterConnection = State.LogCharacterConnections[Player]
 	if CharacterConnection then
@@ -2358,6 +2402,12 @@ local function DestroyAll()
 		if State.CameraConnection then
 			State.CameraConnection:Disconnect()
 			State.CameraConnection = nil
+		end
+	end)
+
+	pcall(function()
+		if State.LogsAutoSave then
+			SaveAllLogs()
 		end
 	end)
 
@@ -5375,6 +5425,29 @@ RegisterCommand("logs leave", {
 	description = "Recent player leaves",
 	callback = function()
 		return LogListText("Leaves", State.Logs.Leave, "No leaves logged yet.")
+	end,
+})
+
+RegisterCommand("logs autosave", {
+	description = "Auto save logs to files",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.LogsAutoSave else Value
+
+		if Target and typeof(writefile) ~= "function" then
+			Ctx.error("Saving files is not supported by your executor.")
+			return
+		end
+
+		State.LogsAutoSave = Target
+		if Target then
+			SaveAllLogs()
+		end
+		SaveSettings()
+
+		return `Logs autosave {(Target and "on" or "off")}`
 	end,
 })
 
