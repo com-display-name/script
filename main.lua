@@ -240,6 +240,11 @@ local State = {
         Speed = 50
     },
 
+    CamNoClip = {
+        Enabled = false,
+        Distance = 0
+    },
+
     FullBright = {
         Enabled = false
     },
@@ -2913,6 +2918,12 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		State.CamNoClip.Enabled = false
+		State.CamNoClip.Distance = 0
+		RunService:UnbindFromRenderStep("CamNoClip")
+	end)
+
+	pcall(function()
 		if State.Fling.Target then
 			State.Fling.Target = nil
 			State.Fling.Thread = nil
@@ -3164,24 +3175,8 @@ RegisterCommand("cobalt", {
 RegisterCommand("iy", {
 	description = "Open Infinite Yield",
 	callback = function(Ctx)
-		local Downloaded, Source = pcall(function()
-			return game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source")
-		end)
-		if not Downloaded then
-			Ctx.error("Could not download Infinite Yield. Please check your connection and try again.")
-			return
-		end
 
-		local Chunk = loadstring(Source)
-		if not Chunk then
-			Ctx.error("Failed to load Infinite Yield. Please try again.")
-			return
-		end
-		local Ran = pcall(Chunk)
-		if not Ran then
-			Ctx.error("Failed to start Infinite Yield. Please try again.")
-			return
-		end
+		loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))()
 		return "Infinite Yield loading..."
 	end,
 })
@@ -5153,6 +5148,76 @@ RegisterCommand("fpscap", {
 		end
 		setfpscap(Value)
 		return `FPS cap set to {Value}`
+	end,
+})
+
+RegisterCommand("camnoclip", {
+	description = "Camera through walls",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.CamNoClip.Enabled else Value
+
+		if Target ~= State.CamNoClip.Enabled then
+			State.CamNoClip.Enabled = Target
+
+			if Target then
+				State.CamNoClip.Distance = 0
+				RunService:BindToRenderStep("CamNoClip", Enum.RenderPriority.Camera.Value + 1, function()
+					local Camera = workspace.CurrentCamera
+					if not Camera or State.Freecam.Enabled then
+						return
+					end
+
+					local Focus = Camera.Focus.Position
+					local Offset = Camera.CFrame.Position - Focus
+					local Raw = Offset.Magnitude
+					if Raw < 1 then
+						return
+					end
+					local Dir = Offset.Unit
+
+					local Params = RaycastParams.new()
+					Params.FilterType = Enum.RaycastFilterType.Exclude
+					local Character = LocalPlayer.Character
+					if Character then
+						Params.FilterDescendantsInstances = { Character }
+					end
+
+					local Hit = workspace:Raycast(Focus + Dir * 0.5, Dir * 500, Params)
+					local Occluded = Hit ~= nil and math.abs(Hit.Distance - (Raw - 0.5)) < 2
+
+					if Occluded and State.CamNoClip.Distance > Raw then
+						Camera.CFrame = CFrame.new(Focus + Dir * State.CamNoClip.Distance) * (Camera.CFrame - Camera.CFrame.Position)
+					else
+						State.CamNoClip.Distance = Raw
+					end
+				end)
+			else
+				RunService:UnbindFromRenderStep("CamNoClip")
+				State.CamNoClip.Distance = 0
+			end
+		end
+
+		return `CamNoClip {(State.CamNoClip.Enabled and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("volume", {
+	description = "Set game volume",
+	arguments = function()
+		return Centurion.optional(Centurion.args.number("target", "Volume 0-10"))
+	end,
+	callback = function(Ctx, Target)
+		local Amount = Target or 5
+		if Amount < 0 or Amount > 10 then
+			Ctx.error("Please enter a volume between 0 and 10.")
+			return
+		end
+
+		GameSettings.MasterVolume = Amount / 10
+		return `Volume set to {Amount}`
 	end,
 })
 
