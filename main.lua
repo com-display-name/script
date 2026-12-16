@@ -634,6 +634,7 @@ local function Notify(Title: string, Text: string, Kind: string?)
 	TextLabel.TextColor3 = Theme.subtext
 	TextLabel.TextXAlignment = Enum.TextXAlignment.Left
 	TextLabel.TextWrapped = true
+	TextLabel.RichText = true
 	TextLabel.Text = Text
 	TextLabel.LayoutOrder = 2
 	TextLabel.Parent = Toast
@@ -5754,6 +5755,54 @@ RegisterCommand("antifling", {
 	end,
 })
 
+local EnabledChecks: { [string]: () -> boolean } = {
+	["noclip"] = function() return State.Noclip.Enabled end,
+	["follow"] = function() return State.Follow.Target ~= nil end,
+	["view"] = function() return State.View.Target ~= nil end,
+	["glue"] = function() return State.Glue.Target ~= nil end,
+	["fly"] = function() return State.Fly.Enabled end,
+	["swim"] = function() return State.Swim.Enabled end,
+	["walkfling"] = function() return State.WalkFling.Enabled end,
+	["autorejoin"] = function() return State.AutoRejoin.Enabled end,
+	["lighting fullbright"] = function() return State.FullBright.Enabled end,
+	["lighting sunrays"] = function() return State.SunRays.Enabled end,
+	["lighting bloom"] = function() return State.Bloom.Enabled end,
+	["lighting depth"] = function() return State.Depth.Enabled end,
+	["lighting color"] = function() return State.LightingColor.Enabled end,
+	["lighting blur"] = function() return State.Blur.Enabled end,
+	["lighting time"] = function() return State.LightingTime.Enabled end,
+	["infjump"] = function() return State.InfJump.Enabled end,
+	["backflip"] = function() return State.Backflip.Enabled end,
+	["esp"] = function() return State.ESP.Enabled end,
+	["esp name"] = function() return State.ESP.Name end,
+	["esp health"] = function() return State.ESP.Health end,
+	["esp distance"] = function() return State.ESP.Distance end,
+	["esp teamcolor"] = function() return State.ESP.TeamColor end,
+	["esp skeleton"] = function() return State.ESP.Skeleton end,
+	["tracers"] = function() return State.ESP.Tracer end,
+	["tracers teamcolor"] = function() return State.ESP.TracerTeamColor end,
+	["arrows"] = function() return State.ESP.Arrows end,
+	["arrows teamcolor"] = function() return State.ESP.ArrowsTeamColor end,
+	["alignmentkeys"] = function() return State.AlignmentKeys.Enabled end,
+	["freecam"] = function() return State.Freecam.Enabled end,
+	["fc"] = function() return State.Freecam.Enabled end,
+	["camnoclip"] = function() return State.CamNoClip.Enabled end,
+	["chatdebug"] = function() return State.ChatDebug end,
+	["antifling"] = function() return State.AntiFling.Enabled end,
+	["float"] = function() return State.Float.Enabled end,
+	["speed"] = function() return State.Speed.Enabled end,
+	["spinbot"] = function() return State.SpinBot.Speed ~= 0 end,
+	["nosit"] = function() return State.NoSit.Enabled end,
+	["novoid"] = function() return State.NoVoid.Enabled end,
+	["clicktp"] = function() return State.ClickTP.Enabled end,
+	["enableshiftlock"] = function() return State.ShiftLock.Enabled end,
+	["instantprompt"] = function() return State.InstantPrompt.Enabled end,
+	["diedtp"] = function() return State.DiedTP.Enabled end,
+	["playanim"] = function() return State.PlayAnim.Animation ~= nil end,
+	["logs autosave"] = function() return State.LogsAutoSave end,
+	["debugownership"] = function() return State.OwnershipDebug.Enabled end,
+}
+
 RegisterCommand({ "cmds", "commands", "help" }, {
 	description = "List all commands",
 	callback = function(Ctx)
@@ -5767,18 +5816,40 @@ RegisterCommand({ "cmds", "commands", "help" }, {
 			table.insert(Names, Name)
 		end
 
-		local Lines = {}
+		local Entries = {}
 		for Command, Names in Groups do
 			table.sort(Names)
+
+			local IsEnabled = false
+			for _, Name in Names do
+				local Check = EnabledChecks[Name]
+				if Check and Check() then
+					IsEnabled = true
+					break
+				end
+			end
+
 			local Line = table.concat(Names, ", ")
 			if Command.description then
 				Line ..= ` — {Command.description}`
 			end
-			table.insert(Lines, Line)
+			if IsEnabled then
+				Line = `<font color="#00ff00">{Line}</font>`
+			end
+
+			table.insert(Entries, {
+				Sort = table.concat(Names, ", "):lower(),
+				Line = Line,
+			})
 		end
-		table.sort(Lines, function(A, B)
-			return A:lower() < B:lower()
+		table.sort(Entries, function(A, B)
+			return A.Sort < B.Sort
 		end)
+
+		local Lines = {}
+		for _, Entry in Entries do
+			table.insert(Lines, Entry.Line)
+		end
 
 		return `Commands ({#Lines}):\n` .. table.concat(Lines, "\n")
 	end,
