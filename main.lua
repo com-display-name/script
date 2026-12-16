@@ -388,75 +388,82 @@ local function StripPrefix(Text: string): string
 	return Text
 end
 
-local function SimpleError(Message: any): string
-	local Text = tostring(Message)
-	local Prefix = State.Prefix
-
-	if Text:find("Unknown command", 1, true) == 1 then
-		return `Unknown command. Type {Prefix}cmds to see all commands.`
-	end
-
-	local Missing = Text:match("^Missing required argument: (.+)$")
-	if Missing then
-		return `Missing argument: {Missing}. Type {Prefix}cmds to see how to use this command.`
-	end
-
-	if Text:find("Expected no arguments", 1, true) == 1 or Text:find("Expected at most", 1, true) == 1 then
-		return `Too many arguments. Type {Prefix}cmds to see how to use this command.`
-	end
-
-	local Inner = Text:match("^Invalid value[^:]*: (.+)$") or Text
-
-	local SuggestedName, Suggestion = Inner:match("^Player '(.+)' not found%. Did you mean (.+)%?$")
-	if SuggestedName then
-		return `Player '{SuggestedName}' was not found. Did you mean {Suggestion}?`
-	end
-
-	local PlayerName = Inner:match("^Player '(.+)' not found%.$")
-	if PlayerName then
-		return `Player '{PlayerName}' was not found. Please check the spelling and try again.`
-	end
-
-	local Value, Rest = Inner:match("^'(.+)' (.*)$")
-	if Value and Rest then
-		if Rest == "is not a number" then
-			return `'{Value}' is not a number. Please enter a number.`
-		elseif Rest == "is not a boolean" then
-			return `'{Value}' is not valid. Please enter on or off.`
-		elseif Rest == "is not an integer" then
-			return `'{Value}' is not a whole number. Please enter a whole number.`
-		elseif Rest:find("matches more than one player", 1, true) == 1 then
-			local List = Rest:match(": (.+)%.$") or Rest:match(": (.+)$")
-			return `'{Value}' matches more than one player: {List}. Please type more of the name.`
-		elseif Rest:find("is not available", 1, true) == 1 then
-			return `'{Value}' is not available here.`
-		elseif Rest == "can't be used here." then
-			return `'{Value}' cannot be used here.`
-		end
-	end
-
-	if Inner == "Vector must have 3 components." then
-		return "Please enter 3 numbers, for example: 10,5,10."
-	elseif Inner == "Vector must have 2 components." then
-		return "Please enter 2 numbers, for example: 10,5."
-	elseif Inner == "All vector components must be valid numbers." then
-		return "Please enter numbers only, for example: 10,5,10."
-	end
-
-	if Text == "Failed to execute command." then
-		return "Something went wrong. Please try again."
-	end
-
-	if #Text > 120 then
-		return "Something went wrong. Please try again."
-	end
-
-	return Text
-end
-
 local function SimplifyResponse(Ctx: any): any
 	if Ctx and Ctx.response and not Ctx.response.success then
-		Ctx.response.message = SimpleError(Ctx.response.message)
+		local Text = tostring(Ctx.response.message)
+		local Prefix = State.Prefix
+
+		if Text:find("Unknown command", 1, true) == 1 then
+			Ctx.response.message = `Unknown command. Type {Prefix}cmds to see all commands.`
+			return Ctx
+		end
+
+		local Missing = Text:match("^Missing required argument: (.+)$")
+		if Missing then
+			Ctx.response.message = `Missing argument: {Missing}. Type {Prefix}cmds to see how to use this command.`
+			return Ctx
+		end
+
+		if Text:find("Expected no arguments", 1, true) == 1 or Text:find("Expected at most", 1, true) == 1 then
+			Ctx.response.message = `Too many arguments. Type {Prefix}cmds to see how to use this command.`
+			return Ctx
+		end
+
+		local Inner = Text:match("^Invalid value[^:]*: (.+)$") or Text
+
+		local SuggestedName, Suggestion = Inner:match("^Player '(.+)' not found%. Did you mean (.+)%?$")
+		if SuggestedName then
+			Ctx.response.message = `Player '{SuggestedName}' was not found. Did you mean {Suggestion}?`
+			return Ctx
+		end
+
+		local PlayerName = Inner:match("^Player '(.+)' not found%.$")
+		if PlayerName then
+			Ctx.response.message = `Player '{PlayerName}' was not found. Please check the spelling and try again.`
+			return Ctx
+		end
+
+		local Value, Rest = Inner:match("^'(.+)' (.*)$")
+		if Value and Rest then
+			if Rest == "is not a number" then
+				Ctx.response.message = `'{Value}' is not a number. Please enter a number.`
+				return Ctx
+			elseif Rest == "is not a boolean" then
+				Ctx.response.message = `'{Value}' is not valid. Please enter on or off.`
+				return Ctx
+			elseif Rest == "is not an integer" then
+				Ctx.response.message = `'{Value}' is not a whole number. Please enter a whole number.`
+				return Ctx
+			elseif Rest:find("matches more than one player", 1, true) == 1 then
+				local List = Rest:match(": (.+)%.$") or Rest:match(": (.+)$")
+				Ctx.response.message = `'{Value}' matches more than one player: {List}. Please type more of the name.`
+				return Ctx
+			elseif Rest:find("is not available", 1, true) == 1 then
+				Ctx.response.message = `'{Value}' is not available here.`
+				return Ctx
+			elseif Rest == "can't be used here." then
+				Ctx.response.message = `'{Value}' cannot be used here.`
+				return Ctx
+			end
+		end
+
+		if Inner == "Vector must have 3 components." then
+			Ctx.response.message = "Please enter 3 numbers, for example: 10,5,10."
+			return Ctx
+		elseif Inner == "Vector must have 2 components." then
+			Ctx.response.message = "Please enter 2 numbers, for example: 10,5."
+			return Ctx
+		elseif Inner == "All vector components must be valid numbers." then
+			Ctx.response.message = "Please enter numbers only, for example: 10,5,10."
+			return Ctx
+		end
+
+		if Text == "Failed to execute command." or #Text > 120 then
+			Ctx.response.message = "Something went wrong. Please try again."
+			return Ctx
+		end
+
+		Ctx.response.message = Text
 	end
 	return Ctx
 end
@@ -827,16 +834,9 @@ local FovSpring = Spring.new(4.0, 0)
 local Input = {} do
 	local ThumbstickCurve do
 
-		local function FCurve(X)
-			return (math.exp(2.0*X) - 1)/(math.exp(2.0) - 1)
-		end
-
-		local function FDeadzone(X)
-			return FCurve((X - 0.15)/(1 - 0.15))
-		end
-
 		function ThumbstickCurve(X)
-			return math.sign(X)*math.clamp(FDeadzone(math.abs(X)), 0, 1)
+			local Curved = (math.exp(2.0*((math.abs(X) - 0.15)/(1 - 0.15))) - 1)/(math.exp(2.0) - 1)
+			return math.sign(X)*math.clamp(Curved, 0, 1)
 		end
 	end
 
@@ -1012,16 +1012,6 @@ local function StepFreecam(Dt)
 	Camera.FieldOfView = CameraFov
 end
 
-local function CheckMouseLockAvailability()
-	local DevAllowsMouseLock = Players.LocalPlayer.DevEnableMouseLock
-	local DevMovementModeIsScriptable = Players.LocalPlayer.DevComputerMovementMode == Enum.DevComputerMovementMode.Scriptable
-	local UserHasMouseLockModeEnabled = GameSettings.ControlMode == Enum.ControlMode.MouseLockSwitch
-	local UserHasClickToMoveEnabled =  GameSettings.ComputerMovementMode == Enum.ComputerMovementMode.ClickToMove
-	local MouseLockAvailable = DevAllowsMouseLock and UserHasMouseLockModeEnabled and not UserHasClickToMoveEnabled and not DevMovementModeIsScriptable
-
-	return MouseLockAvailable
-end
-
 ------------------------------------------------------------------------
 
 local PlayerState = {} do
@@ -1069,7 +1059,11 @@ local PlayerState = {} do
 		local FFlagSuccess, FFlagResult = pcall(function()
 			return UserSettings():IsUserFeatureEnabled("UserExitFreecamBreaksWithShiftlock")
 		end)
-		if FFlagSuccess and FFlagResult and CheckMouseLockAvailability() then
+		local MouseLockAvailable = Players.LocalPlayer.DevEnableMouseLock
+			and GameSettings.ControlMode == Enum.ControlMode.MouseLockSwitch
+			and GameSettings.ComputerMovementMode ~= Enum.ComputerMovementMode.ClickToMove
+			and Players.LocalPlayer.DevComputerMovementMode ~= Enum.DevComputerMovementMode.Scriptable
+		if FFlagSuccess and FFlagResult and MouseLockAvailable then
 			MouseBehavior = Enum.MouseBehavior.Default
 		else
 			MouseBehavior = UserInputService.MouseBehavior
@@ -1104,21 +1098,6 @@ local PlayerState = {} do
 		UserInputService.MouseBehavior = MouseBehavior
 		MouseBehavior = nil
 	end
-end
-
-local function StartFreecam()
-	local CameraCFrame = Camera.CFrame
-	CameraRot = Vector2.new(CameraCFrame:toEulerAnglesYXZ())
-	CameraPos = CameraCFrame.Position
-	CameraFov = Camera.FieldOfView
-
-	VelSpring:Reset(Vector3.new())
-	PanSpring:Reset(Vector2.new())
-	FovSpring:Reset(0)
-
-	PlayerState.Push()
-	RunService:BindToRenderStep("Freecam", Enum.RenderPriority.Camera.Value, StepFreecam)
-	Input.StartCapture()
 end
 
 local function StopFreecam()
@@ -1728,51 +1707,7 @@ local function DisableNoclipConnections()
 	end
 end
 
-local function RestoreNoclipConnections()
-	for _, Connection in State.Noclip.DisabledConnections do
-		Connection:Enable()
-	end
-	table.clear(State.Noclip.DisabledConnections)
-end
-
 local NoclipClasses = { "MeshPart", "Part", "BasePart" }
-
-local function InstallNoclipHook()
-	if State.Noclip.Hooked or typeof(hookmetamethod) ~= "function" then
-		return
-	end
-
-	local OkIndex = pcall(function()
-		local OldIndex
-		OldIndex = hookmetamethod(game, "__index", function(Self, Key)
-			if State.Noclip.Enabled and Key == "CanCollide" and Self:IsA("BasePart") and not (typeof(checkcaller) == "function" and checkcaller()) then
-				local Character = LocalPlayer.Character
-				if Character and Self:IsDescendantOf(Character) then
-					return false
-				end
-			end
-			return OldIndex(Self, Key)
-		end)
-		State.Noclip.OldIndex = OldIndex
-	end)
-	local OkNewIndex = pcall(function()
-		local OldNewIndex
-		OldNewIndex = hookmetamethod(game, "__newindex", function(Self, Key, Value)
-			if State.Noclip.Enabled and Value == true and (Key == "CanCollide" or Key == "CanQuery" or Key == "CanTouch") and Self:IsA("BasePart") then
-				local Character = LocalPlayer.Character
-				if Character and Self:IsDescendantOf(Character) then
-					return
-				end
-			end
-			return OldNewIndex(Self, Key, Value)
-		end)
-		State.Noclip.OldNewIndex = OldNewIndex
-	end)
-
-	if OkIndex or OkNewIndex then
-		State.Noclip.Hooked = true
-	end
-end
 
 local function NotifySwimNoclip()
 	Notify("Swim + Noclip", "Swim does not work while noclip is on. Turn noclip off to swim.", "error")
@@ -1784,7 +1719,40 @@ local function EnableNoclip()
 	end
 
 	State.Noclip.Enabled = true
-	InstallNoclipHook()
+
+	if not State.Noclip.Hooked and typeof(hookmetamethod) == "function" then
+		local OkIndex = pcall(function()
+			local OldIndex
+			OldIndex = hookmetamethod(game, "__index", function(Self, Key)
+				if State.Noclip.Enabled and Key == "CanCollide" and Self:IsA("BasePart") and not (typeof(checkcaller) == "function" and checkcaller()) then
+					local Character = LocalPlayer.Character
+					if Character and Self:IsDescendantOf(Character) then
+						return false
+					end
+				end
+				return OldIndex(Self, Key)
+			end)
+			State.Noclip.OldIndex = OldIndex
+		end)
+		local OkNewIndex = pcall(function()
+			local OldNewIndex
+			OldNewIndex = hookmetamethod(game, "__newindex", function(Self, Key, Value)
+				if State.Noclip.Enabled and Value == true and (Key == "CanCollide" or Key == "CanQuery" or Key == "CanTouch") and Self:IsA("BasePart") then
+					local Character = LocalPlayer.Character
+					if Character and Self:IsDescendantOf(Character) then
+						return
+					end
+				end
+				return OldNewIndex(Self, Key, Value)
+			end)
+			State.Noclip.OldNewIndex = OldNewIndex
+		end)
+
+		if OkIndex or OkNewIndex then
+			State.Noclip.Hooked = true
+		end
+	end
+
 	if State.Swim.Enabled then
 		NotifySwimNoclip()
 	end
@@ -1828,7 +1796,10 @@ local function DisableNoclip()
 		State.Noclip.Connection:Disconnect()
 		State.Noclip.Connection = nil
 	end
-	RestoreNoclipConnections()
+	for _, Connection in State.Noclip.DisabledConnections do
+		Connection:Enable()
+	end
+	table.clear(State.Noclip.DisabledConnections)
 
 	for Part, Original in State.Noclip.Modified do
 		if Part.Parent then
@@ -1973,14 +1944,6 @@ local function EnableAutoRejoin()
 				end
 			end
 		end)
-	end
-end
-
-local function DisableAutoRejoin()
-	State.AutoRejoin.Enabled = false
-	if State.AutoRejoin.Connection then
-		State.AutoRejoin.Connection:Disconnect()
-		State.AutoRejoin.Connection = nil
 	end
 end
 
@@ -2315,13 +2278,11 @@ table.insert(State.LogWatchConnections, Players.PlayerRemoving:Connect(function(
 end))
 
 
-local function HandleChat(Player: Instance?, Message: string, Source: string?)
-	if Player ~= LocalPlayer then
-		return
-	end
+table.insert(State.ChatConnections, TextChatService.SendingMessage:Connect(function(ChatMessage)
+	local Message = ChatMessage.Text
 
 	if State.ChatDebug then
-		Notify("Chat debug", `{Source or "?"}: {Message}`)
+		Notify("Chat debug", `SendingMessage: {Message}`)
 	end
 
 	local Prefix = State.Prefix
@@ -2364,10 +2325,6 @@ local function HandleChat(Player: Instance?, Message: string, Source: string?)
 			CenturionUI.Notify("Command executed", true, "Chat command")
 		end
 	end
-end
-
-table.insert(State.ChatConnections, TextChatService.SendingMessage:Connect(function(Message)
-	HandleChat(LocalPlayer, Message.Text, "SendingMessage")
 end))
 
 local function RegisterCommand(Name, Definition)
@@ -4072,31 +4029,6 @@ RegisterCommand("fling", {
 		Centurion.execute_text(`glue {Target.Name}`)
 		Centurion.execute_text("walkfling on")
 
-		local function StopFling(ReturnHome: boolean)
-			State.Glue.Offset = WasGlueOffset
-
-			if WasGlueTarget and WasGlueTarget ~= Target then
-				Centurion.execute_text(`glue {WasGlueTarget.Name}`)
-			elseif not WasGlueTarget then
-				Centurion.execute_text("glue")
-			end
-
-			if not WasWalkFling then
-				Centurion.execute_text("walkfling off")
-			end
-
-			if ReturnHome and OriginalCFrame then
-				local Character = LocalPlayer.Character
-				local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if Root then
-					Root.CFrame = OriginalCFrame
-				end
-			end
-
-			State.Fling.Target = nil
-			State.Fling.Thread = nil
-		end
-
 		State.Fling.Target = Target
 		local Thread: thread?
 		Thread = task.spawn(function()
@@ -4141,7 +4073,28 @@ RegisterCommand("fling", {
 				return
 			end
 
-			StopFling(Flung)
+			State.Glue.Offset = WasGlueOffset
+
+			if WasGlueTarget and WasGlueTarget ~= Target then
+				Centurion.execute_text(`glue {WasGlueTarget.Name}`)
+			elseif not WasGlueTarget then
+				Centurion.execute_text("glue")
+			end
+
+			if not WasWalkFling then
+				Centurion.execute_text("walkfling off")
+			end
+
+			if Flung and OriginalCFrame then
+				local Character = LocalPlayer.Character
+				local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if Root then
+					Root.CFrame = OriginalCFrame
+				end
+			end
+
+			State.Fling.Target = nil
+			State.Fling.Thread = nil
 		end)
 		State.Fling.Thread = Thread
 
@@ -4180,17 +4133,14 @@ RegisterCommand("serverhop", {
 
 		QueueOnTeleport()
 
-		local Servers = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+		local ServerListUrl = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
 		local Server, Next = nil, nil
-		local function ListServers(cursor)
-			local Raw = game:HttpGet(Servers .. ((cursor and "&cursor=" .. cursor) or ""))
-			return HttpService:JSONDecode(Raw)
-		end
 
 		repeat
-			local Servers = ListServers(Next)
-			Server = Servers.data[math.random(1, (#Servers.data / 3))]
-			Next = Servers.nextPageCursor
+			local Raw = game:HttpGet(ServerListUrl .. ((Next and "&cursor=" .. Next) or ""))
+			local Response = HttpService:JSONDecode(Raw)
+			Server = Response.data[math.random(1, (#Response.data / 3))]
+			Next = Response.nextPageCursor
 
 			if Server.playing < Server.maxPlayers and Server.id ~= game.JobId then
 				TeleportService:TeleportToPlaceInstance(game.PlaceId, Server.id, game.Players.LocalPlayer)
@@ -4216,7 +4166,11 @@ RegisterCommand("autorejoin", {
 			if Target then
 				EnableAutoRejoin()
 			else
-				DisableAutoRejoin()
+				State.AutoRejoin.Enabled = false
+				if State.AutoRejoin.Connection then
+					State.AutoRejoin.Connection:Disconnect()
+					State.AutoRejoin.Connection = nil
+				end
 			end
 			SaveSettings()
 		end
@@ -4656,57 +4610,6 @@ RegisterCommand("lighting blur", {
 	end,
 })
 
-local function ParseClockTime(Text: string): number?
-	local Lowered = Text:lower():match("^%s*(.-)%s*$")
-	if not Lowered then
-		return nil
-	end
-
-	local Meridiem: string? = nil
-	local Suffix = Lowered:sub(-2)
-	if Suffix == "am" or Suffix == "pm" then
-		Meridiem = Suffix
-		Lowered = Lowered:sub(1, -3):match("^(.-)%s*$") :: string
-	end
-
-	local Hour: number
-	local Minute = 0
-
-	local ColonHour, ColonMinute = Lowered:match("^(%d+):(%d+)$")
-	if ColonHour then
-		Hour = tonumber(ColonHour) :: number
-		Minute = tonumber(ColonMinute) :: number
-	else
-		local Numeric = Lowered:match("^[%d%.]+$") and tonumber(Lowered)
-		if not Numeric then
-			return nil
-		end
-		Hour = math.floor(Numeric)
-		Minute = math.floor((Numeric - Hour) * 60 + 0.5)
-	end
-
-	if Minute < 0 or Minute > 59 then
-		return nil
-	end
-
-	if Meridiem then
-		if Hour < 1 or Hour > 12 then
-			return nil
-		end
-		if Meridiem == "am" then
-			if Hour == 12 then
-				Hour = 0
-			end
-		elseif Hour ~= 12 then
-			Hour += 12
-		end
-	elseif Hour < 0 or Hour > 23 then
-		return nil
-	end
-
-	return Hour + Minute / 60
-end
-
 RegisterCommand("lighting time", {
 	description = "Set the time of day",
 	arguments = function()
@@ -4721,10 +4624,61 @@ RegisterCommand("lighting time", {
 			return "ClockTime off"
 		end
 
-		local Parsed = ParseClockTime(Value)
-		if Parsed == nil then
-			Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
-			return
+		local Parsed: number = 0
+		do
+			local Lowered = Value:lower():match("^%s*(.-)%s*$")
+			if not Lowered then
+				Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
+				return
+			end
+
+			local Meridiem: string? = nil
+			local Suffix = Lowered:sub(-2)
+			if Suffix == "am" or Suffix == "pm" then
+				Meridiem = Suffix
+				Lowered = Lowered:sub(1, -3):match("^(.-)%s*$") :: string
+			end
+
+			local Hour: number
+			local Minute = 0
+
+			local ColonHour, ColonMinute = Lowered:match("^(%d+):(%d+)$")
+			if ColonHour then
+				Hour = tonumber(ColonHour) :: number
+				Minute = tonumber(ColonMinute) :: number
+			else
+				local Numeric = Lowered:match("^[%d%.]+$") and tonumber(Lowered)
+				if not Numeric then
+					Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
+					return
+				end
+				Hour = math.floor(Numeric)
+				Minute = math.floor((Numeric - Hour) * 60 + 0.5)
+			end
+
+			if Minute < 0 or Minute > 59 then
+				Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
+				return
+			end
+
+			if Meridiem then
+				if Hour < 1 or Hour > 12 then
+					Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
+					return
+				end
+				if Meridiem == "am" then
+					if Hour == 12 then
+						Hour = 0
+					end
+				elseif Hour ~= 12 then
+					Hour += 12
+				end
+			elseif Hour < 0 or Hour > 23 then
+				Ctx.error(`'{Value}' is not a valid time. Please use a time like 14:30, 2:30pm, or 9am.`)
+				return
+			end
+
+			Parsed = Hour + Minute / 60
 		end
 
 		State.LightingTime.Value = Parsed
@@ -5293,7 +5247,18 @@ RegisterCommand({ "freecam", "fc" }, {
 			State.Freecam.Enabled = Target
 
 			if Target then
-				StartFreecam()
+				local CameraCFrame = Camera.CFrame
+				CameraRot = Vector2.new(CameraCFrame:toEulerAnglesYXZ())
+				CameraPos = CameraCFrame.Position
+				CameraFov = Camera.FieldOfView
+
+				VelSpring:Reset(Vector3.new())
+				PanSpring:Reset(Vector2.new())
+				FovSpring:Reset(0)
+
+				PlayerState.Push()
+				RunService:BindToRenderStep("Freecam", Enum.RenderPriority.Camera.Value, StepFreecam)
+				Input.StartCapture()
 			else
 				StopFreecam()
 			end
@@ -5302,184 +5267,6 @@ RegisterCommand({ "freecam", "fc" }, {
 		return `Freecam {(State.Freecam.Enabled and "on" or "off")} (speed {State.Freecam.Speed})`
 	end,
 })
-
-RegisterCommand("chatdebug", {
-	description = "Show chat debug messages",
-	arguments = function()
-		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
-	end,
-	callback = function(ctx, value)
-		local Target = if value == nil then not State.ChatDebug else value
-		State.ChatDebug = Target
-		return `Chat debug {(Target and "on" or "off")}`
-	end,
-})
-
---[[ RegisterCommand("fling", {
-	description = "Fling",
-	arguments = function()
-		return Centurion.optional(Centurion.args.string("target", "Player name, or off")),
-			Centurion.optional(Centurion.args.number("strength", "Fling strength percent (default walkfling strength)"))
-	end,
-	callback = function(Ctx, TargetName, Strength)
-		if Strength then
-			if Strength <= 0 then
-				Ctx.error("Strength must be above 0.")
-				return
-			end
-			Strength = math.min(Strength, 1000)
-		end
-
-		if TargetName == nil or TargetName:lower() == "off" then
-			if State.Fling.Target then
-				State.Fling.Target = nil
-				local FlingHumanoid = State.Fling.Humanoid
-				if FlingHumanoid and FlingHumanoid.Parent then
-					local PreviousPlatformStand = State.Fling.PreviousPlatformStand
-					pcall(function()
-						FlingHumanoid.PlatformStand = PreviousPlatformStand
-					end)
-				end
-				if State.Fling.Root and State.Fling.OriginalPart and typeof(sethiddenproperty) == "function" then
-					pcall(sethiddenproperty, State.Fling.Root, "PhysicsRepRootPart", State.Fling.OriginalPart)
-				end
-				State.Fling.Root = nil
-				State.Fling.Humanoid = nil
-				State.Fling.AppliedPart = nil
-				State.Fling.OriginalPart = nil
-				State.Fling.ReturnCFrame = nil
-			end
-			return "Fling off"
-		end
-
-		local Result = Centurion.transform_arg(Ctx.executor, PlayerArg :: any, TargetName)
-		if not Result.success then
-			Ctx.error(Result.error)
-			return
-		end
-		local Target = Result.value :: Player
-
-		local WasFlinging = State.Fling.Target ~= nil
-		State.Fling.Target = Target
-		State.Fling.Strength = Strength
-		State.Fling.StartedAt = os.clock()
-
-		if not WasFlinging then
-			local SetHidden = sethiddenproperty
-			State.Fling.Thread = task.spawn(pcall, function()
-				local Movel = 0.1
-
-				while State.Fling.Target do
-					local CurrentTarget = State.Fling.Target
-					local Character = LocalPlayer.Character
-					local TargetCharacter = CurrentTarget and CurrentTarget.Character
-					local Root = Character and Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-					local TargetPart = TargetCharacter and TargetCharacter:FindFirstChild("HumanoidRootPart") :: BasePart?
-
-					if Character and Character:IsDescendantOf(workspace) and Root and Root.Parent and TargetPart and TargetPart.Parent and not Character:FindFirstChildOfClass("ForceField") then
-						local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-
-						if State.Fling.ReturnCFrame == nil then
-							State.Fling.ReturnCFrame = Root.CFrame
-						end
-
-						local Flung = TargetPart.AssemblyLinearVelocity.Magnitude > 100
-						local TimedOut = os.clock() - State.Fling.StartedAt > 20
-						if Flung or TimedOut then
-							State.Fling.Target = nil
-							if Humanoid and Humanoid.Parent then
-								local PreviousPlatformStand = State.Fling.PreviousPlatformStand
-								pcall(function()
-									Humanoid.PlatformStand = PreviousPlatformStand
-								end)
-							end
-							if State.Fling.OriginalPart and typeof(SetHidden) == "function" then
-								pcall(SetHidden, Root, "PhysicsRepRootPart", State.Fling.OriginalPart)
-							end
-							State.Fling.Root = nil
-							State.Fling.Humanoid = nil
-							State.Fling.AppliedPart = nil
-							State.Fling.OriginalPart = nil
-							if State.Fling.ReturnCFrame then
-								Root.CFrame = State.Fling.ReturnCFrame
-								State.Fling.ReturnCFrame = nil
-							end
-							if Flung then
-								Notify("Fling complete", `Teleported back after flinging {CurrentTarget.Name}`, "success")
-								if CenturionUI.Notify then
-									CenturionUI.Notify(`Fling complete: teleported back after flinging {CurrentTarget.Name}`, true, "Fling")
-								end
-							else
-								Notify("Fling timeout", `Returning after 20s flinging {CurrentTarget.Name}`, "error")
-								if CenturionUI.Notify then
-									CenturionUI.Notify("Fling timed out after 20 seconds: teleported back", false, "Fling")
-								end
-							end
-							break
-						end
-
-						if State.Fling.Root ~= Root then
-							State.Fling.Root = Root
-							State.Fling.Humanoid = Humanoid
-							State.Fling.PreviousPlatformStand = if Humanoid then Humanoid.PlatformStand else false
-							State.Fling.AppliedPart = nil
-							if typeof(gethiddenproperty) == "function" then
-								local Ok, Original = pcall(gethiddenproperty, Root, "PhysicsRepRootPart")
-								if Ok and typeof(Original) == "Instance" then
-									State.Fling.OriginalPart = Original :: BasePart
-								end
-							end
-						end
-
-						if typeof(SetHidden) == "function" and State.Fling.AppliedPart ~= TargetPart then
-							if pcall(SetHidden, Root, "PhysicsRepRootPart", TargetPart) then
-								State.Fling.AppliedPart = TargetPart
-							end
-						end
-
-						if Humanoid and not Humanoid.PlatformStand then
-							pcall(function()
-								Humanoid.PlatformStand = true
-							end)
-						end
-
-						RunService.Heartbeat:Wait()
-
-						local Vel = Root.AssemblyLinearVelocity
-						local Scale = (State.Fling.Strength or State.WalkFling.Strength) / 100
-						pcall(function()
-							Root.CFrame = TargetPart.CFrame * CFrame.new((math.random() * 2 - 1), (math.random() * 2 - 1), (math.random() * 2 - 1))
-							Root.AssemblyLinearVelocity = Vel * 8000 * Scale + Vector3.new(0, 7000 * Scale, 0)
-						end)
-
-						RunService.RenderStepped:Wait()
-
-						if Character.Parent and Root.Parent and TargetPart.Parent then
-							pcall(function()
-								Root.CFrame = TargetPart.CFrame * CFrame.new((math.random() * 2 - 1), (math.random() * 2 - 1), (math.random() * 2 - 1))
-								Root.AssemblyLinearVelocity = Vel
-							end)
-						end
-
-						RunService.Stepped:Wait()
-
-						if Character.Parent and Root.Parent and TargetPart.Parent then
-							pcall(function()
-								Root.CFrame = TargetPart.CFrame * CFrame.new((math.random() * 2 - 1), (math.random() * 2 - 1), (math.random() * 2 - 1))
-								Root.AssemblyLinearVelocity = Vel + Vector3.new(0, Movel, 0)
-							end)
-							Movel = Movel * -1
-						end
-					else
-						task.wait()
-					end
-				end
-			end)
-		end
-
-		return `Flinging {Target.Name} (strength {(Strength or State.WalkFling.Strength)}%)`
-	end,
-}) ]]
 
 local function LogListText(Title: string, List: { string }, EmptyText: string): string
 	if #List == 0 then
@@ -6137,66 +5924,6 @@ RegisterCommand("spinbot", {
 	end,
 })
 
-local function ParseKeyCode(Text: string): (Enum.KeyCode?, string?)
-	local Lowered = Text:lower()
-	local SpecialNames = {
-		leftshift = "LeftShift",
-		rightshift = "RightShift",
-		leftcontrol = "LeftControl",
-		rightcontrol = "RightControl",
-		leftalt = "LeftAlt",
-		rightalt = "RightAlt",
-		space = "Space",
-		escape = "Escape",
-		tab = "Tab",
-		capslock = "CapsLock",
-		backspace = "Backspace",
-		delete = "Delete",
-		insert = "Insert",
-		home = "Home",
-		["end"] = "End",
-		pageup = "PageUp",
-		pagedown = "PageDown",
-		up = "Up",
-		down = "Down",
-		left = "Left",
-		right = "Right",
-		comma = "Comma",
-		period = "Period",
-		minus = "Minus",
-		equals = "Equals",
-		slash = "Slash",
-		backslash = "BackSlash",
-		semicolon = "Semicolon",
-		quote = "Quote",
-		leftbracket = "LeftBracket",
-		rightbracket = "RightBracket",
-	}
-	local DigitNames = { "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
-
-	local Candidates = {}
-	if SpecialNames[Lowered] then
-		table.insert(Candidates, SpecialNames[Lowered])
-	end
-	if #Text == 1 and tonumber(Text) then
-		table.insert(Candidates, DigitNames[(tonumber(Text) :: number) + 1])
-	end
-	table.insert(Candidates, Text:upper())
-	table.insert(Candidates, Text:sub(1, 1):upper() .. Text:sub(2):lower())
-	table.insert(Candidates, Text)
-
-	for _, Name in Candidates do
-		local Ok, Code = pcall(function()
-			return Enum.KeyCode[Name]
-		end)
-		if Ok and Code then
-			return Code, Name
-		end
-	end
-
-	return nil, nil
-end
-
 RegisterCommand("bind", {
 	description = "Bind a key to a command",
 	arguments = function()
@@ -6209,7 +5936,66 @@ RegisterCommand("bind", {
 			return
 		end
 
-		local KeyCode, KeyName = ParseKeyCode(KeyText)
+		local Lowered = KeyText:lower()
+		local SpecialNames = {
+			leftshift = "LeftShift",
+			rightshift = "RightShift",
+			leftcontrol = "LeftControl",
+			rightcontrol = "RightControl",
+			leftalt = "LeftAlt",
+			rightalt = "RightAlt",
+			space = "Space",
+			escape = "Escape",
+			tab = "Tab",
+			capslock = "CapsLock",
+			backspace = "Backspace",
+			delete = "Delete",
+			insert = "Insert",
+			home = "Home",
+			["end"] = "End",
+			pageup = "PageUp",
+			pagedown = "PageDown",
+			up = "Up",
+			down = "Down",
+			left = "Left",
+			right = "Right",
+			comma = "Comma",
+			period = "Period",
+			minus = "Minus",
+			equals = "Equals",
+			slash = "Slash",
+			backslash = "BackSlash",
+			semicolon = "Semicolon",
+			quote = "Quote",
+			leftbracket = "LeftBracket",
+			rightbracket = "RightBracket",
+		}
+		local DigitNames = { "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
+
+		local Candidates = {}
+		if SpecialNames[Lowered] then
+			table.insert(Candidates, SpecialNames[Lowered])
+		end
+		if #KeyText == 1 and tonumber(KeyText) then
+			table.insert(Candidates, DigitNames[(tonumber(KeyText) :: number) + 1])
+		end
+		table.insert(Candidates, KeyText:upper())
+		table.insert(Candidates, KeyText:sub(1, 1):upper() .. KeyText:sub(2):lower())
+		table.insert(Candidates, KeyText)
+
+		local KeyCode: Enum.KeyCode? = nil
+		local KeyName: string? = nil
+		for _, Name in Candidates do
+			local Ok, Code = pcall(function()
+				return Enum.KeyCode[Name]
+			end)
+			if Ok and Code then
+				KeyCode = Code
+				KeyName = Name
+				break
+			end
+		end
+
 		if not KeyCode then
 			Ctx.error(`'{KeyText}' is not a valid key. Please use a key like k, f, or LeftShift.`)
 			return
@@ -6287,32 +6073,6 @@ local function PlayAnimOnCharacter(Character: Model): boolean
 	return true
 end
 
-local function ResolveAnimationId(Id: number): string
-	local Text = tostring(math.floor(Id))
-
-	local OkInfo, Info = pcall(function()
-		return MarketplaceService:GetProductInfo(Id)
-	end)
-	if OkInfo and Info and Info.AssetTypeId == 24 then
-		return Text
-	end
-
-	local OkObjects, Objects = pcall(function()
-		return game:GetObjects(`rbxassetid://{Text}`)
-	end)
-	if OkObjects and Objects and Objects[1] then
-		local AnimationId = Objects[1].AnimationId
-		if AnimationId then
-			local Matched = AnimationId:match("%?id=(%d+)") or AnimationId:match("%d+")
-			if Matched then
-				return Matched
-			end
-		end
-	end
-
-	return Text
-end
-
 RegisterCommand("playanim", {
 	description = "Play an animation",
 	arguments = function()
@@ -6342,8 +6102,24 @@ RegisterCommand("playanim", {
 			State.PlayAnim.Animation = nil
 		end
 
+		local ResolvedId = tostring(math.floor(Id))
+		local OkInfo, Info = pcall(function()
+			return MarketplaceService:GetProductInfo(Id)
+		end)
+		if not (OkInfo and Info and Info.AssetTypeId == 24) then
+			local OkObjects, Objects = pcall(function()
+				return game:GetObjects(`rbxassetid://{ResolvedId}`)
+			end)
+			if OkObjects and Objects and Objects[1] then
+				local AnimationId = Objects[1].AnimationId
+				if AnimationId then
+					ResolvedId = AnimationId:match("%?id=(%d+)") or AnimationId:match("%d+") or ResolvedId
+				end
+			end
+		end
+
 		local Animation = Instance.new("Animation")
-		Animation.AnimationId = `rbxassetid://{ResolveAnimationId(Id)}`
+		Animation.AnimationId = `rbxassetid://{ResolvedId}`
 		State.PlayAnim.Animation = Animation
 
 		if not State.PlayAnim.Connection then
@@ -6371,32 +6147,6 @@ local function DiedTPRoot(Character: Model?): BasePart?
 		return nil
 	end
 	return (Character:FindFirstChild("HumanoidRootPart") or Character:FindFirstChild("RootPart")) :: BasePart?
-end
-
-local function ClearDiedTP()
-	if State.DiedTP.DeathConnection then
-		State.DiedTP.DeathConnection:Disconnect()
-		State.DiedTP.DeathConnection = nil
-	end
-	if State.DiedTP.AliveConnection then
-		State.DiedTP.AliveConnection:Disconnect()
-		State.DiedTP.AliveConnection = nil
-	end
-	if State.DiedTP.TeleportConnection then
-		State.DiedTP.TeleportConnection:Disconnect()
-		State.DiedTP.TeleportConnection = nil
-	end
-	if State.DiedTP.CharacterConnection then
-		State.DiedTP.CharacterConnection:Disconnect()
-		State.DiedTP.CharacterConnection = nil
-	end
-	if State.DiedTP.RemovingConnection then
-		State.DiedTP.RemovingConnection:Disconnect()
-		State.DiedTP.RemovingConnection = nil
-	end
-	State.DiedTP.LastDeath = nil
-	State.DiedTP.LastAlive = nil
-	State.DiedTP.LastSampleAt = 0
 end
 
 local function RememberAlivePos(Character: Model?)
@@ -6461,77 +6211,6 @@ local function WatchDiedTPDeath(Character: Model, Generation: number)
 	end)
 end
 
-local function ReturnToDeathPos(Character: Model, Generation: number)
-	if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation then
-		return
-	end
-
-	local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-	local Root = DiedTPRoot(Character)
-	local TargetPos = State.DiedTP.LastDeath
-	if not Humanoid or not Root or not TargetPos then
-		return
-	end
-
-	local LiveHumanoid = Humanoid :: Humanoid
-	local LiveRoot = Root :: BasePart
-	local LiveTarget = TargetPos :: CFrame
-
-	if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude <= 3 then
-		State.DiedTP.LastDeath = nil
-		return
-	end
-
-	if State.DiedTP.TeleportConnection then
-		State.DiedTP.TeleportConnection:Disconnect()
-		State.DiedTP.TeleportConnection = nil
-	end
-
-	local PreviousPlatformStand = LiveHumanoid.PlatformStand
-	LiveHumanoid.Sit = false
-	LiveHumanoid.PlatformStand = true
-
-	local Frames = 0
-	local Settled = 0
-	local Connection: RBXScriptConnection?
-	local function Finish()
-		if Connection then
-			Connection:Disconnect()
-			if State.DiedTP.TeleportConnection == Connection then
-				State.DiedTP.TeleportConnection = nil
-			end
-		end
-		if LiveHumanoid.Parent then
-			LiveHumanoid.PlatformStand = PreviousPlatformStand
-		end
-		State.DiedTP.LastDeath = nil
-	end
-
-	Connection = RunService.PreSimulation:Connect(function()
-		if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation or LocalPlayer.Character ~= Character or not LiveRoot.Parent or not LiveHumanoid.Parent or LiveHumanoid.Health <= 0 then
-			Finish()
-			return
-		end
-
-		if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude > 0.1 then
-			LiveRoot.CFrame = LiveTarget
-			LiveRoot.AssemblyLinearVelocity = Vector3.zero
-			LiveRoot.AssemblyAngularVelocity = Vector3.zero
-			Settled = 0
-		else
-			Settled += 1
-		end
-
-		Frames += 1
-		if Settled >= 30 then
-			Finish()
-		elseif Frames >= 120 then
-			Finish()
-		end
-	end)
-	State.DiedTP.TeleportConnection = Connection
-end
-
 RegisterCommand("diedtp", {
 	description = "Return to death spot on respawn",
 	arguments = function()
@@ -6541,7 +6220,30 @@ RegisterCommand("diedtp", {
 		local Target = if Value == nil then not State.DiedTP.Enabled else Value
 
 		if Target ~= State.DiedTP.Enabled then
-			ClearDiedTP()
+			if State.DiedTP.DeathConnection then
+				State.DiedTP.DeathConnection:Disconnect()
+				State.DiedTP.DeathConnection = nil
+			end
+			if State.DiedTP.AliveConnection then
+				State.DiedTP.AliveConnection:Disconnect()
+				State.DiedTP.AliveConnection = nil
+			end
+			if State.DiedTP.TeleportConnection then
+				State.DiedTP.TeleportConnection:Disconnect()
+				State.DiedTP.TeleportConnection = nil
+			end
+			if State.DiedTP.CharacterConnection then
+				State.DiedTP.CharacterConnection:Disconnect()
+				State.DiedTP.CharacterConnection = nil
+			end
+			if State.DiedTP.RemovingConnection then
+				State.DiedTP.RemovingConnection:Disconnect()
+				State.DiedTP.RemovingConnection = nil
+			end
+			State.DiedTP.LastDeath = nil
+			State.DiedTP.LastAlive = nil
+			State.DiedTP.LastSampleAt = 0
+
 			State.DiedTP.Enabled = Target
 			State.DiedTP.Generation += 1
 			local Generation = State.DiedTP.Generation
@@ -6553,7 +6255,68 @@ RegisterCommand("diedtp", {
 					end
 					WatchDiedTPDeath(Character, Generation)
 					if State.DiedTP.LastDeath then
-						ReturnToDeathPos(Character, Generation)
+						local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+						local Root = DiedTPRoot(Character)
+						local TargetPos = State.DiedTP.LastDeath
+						if Humanoid and Root and TargetPos then
+							local LiveHumanoid = Humanoid :: Humanoid
+							local LiveRoot = Root :: BasePart
+							local LiveTarget = TargetPos :: CFrame
+
+							if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude <= 3 then
+								State.DiedTP.LastDeath = nil
+								return
+							end
+
+							if State.DiedTP.TeleportConnection then
+								State.DiedTP.TeleportConnection:Disconnect()
+								State.DiedTP.TeleportConnection = nil
+							end
+
+							local PreviousPlatformStand = LiveHumanoid.PlatformStand
+							LiveHumanoid.Sit = false
+							LiveHumanoid.PlatformStand = true
+
+							local Frames = 0
+							local Settled = 0
+							local Connection: RBXScriptConnection?
+							local function Finish()
+								if Connection then
+									Connection:Disconnect()
+									if State.DiedTP.TeleportConnection == Connection then
+										State.DiedTP.TeleportConnection = nil
+									end
+								end
+								if LiveHumanoid.Parent then
+									LiveHumanoid.PlatformStand = PreviousPlatformStand
+								end
+								State.DiedTP.LastDeath = nil
+							end
+
+							Connection = RunService.PreSimulation:Connect(function()
+								if not State.DiedTP.Enabled or Generation ~= State.DiedTP.Generation or LocalPlayer.Character ~= Character or not LiveRoot.Parent or not LiveHumanoid.Parent or LiveHumanoid.Health <= 0 then
+									Finish()
+									return
+								end
+
+								if (LiveRoot.CFrame.Position - LiveTarget.Position).Magnitude > 0.1 then
+									LiveRoot.CFrame = LiveTarget
+									LiveRoot.AssemblyLinearVelocity = Vector3.zero
+									LiveRoot.AssemblyAngularVelocity = Vector3.zero
+									Settled = 0
+								else
+									Settled += 1
+								end
+
+								Frames += 1
+								if Settled >= 30 then
+									Finish()
+								elseif Frames >= 120 then
+									Finish()
+								end
+							end)
+							State.DiedTP.TeleportConnection = Connection
+						end
 					end
 				end)
 				State.DiedTP.RemovingConnection = LocalPlayer.CharacterRemoving:Connect(function(Character)
