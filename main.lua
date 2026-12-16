@@ -4387,7 +4387,7 @@ RegisterCommand("listtps", {
 RegisterCommand("addskid", {
 	description = "Add to the skid list",
 	arguments = function()
-		return Centurion.optional(Centurion.args.player("target", "Player")),
+		return Centurion.optional(Centurion.args.fuzzy_player("target", "Player")),
 			Centurion.optional(Centurion.rest(Centurion.args.string("reason", "Reason")))
 	end,
 	callback = function(Ctx, Target, Reason)
