@@ -220,6 +220,12 @@ local State = {
         YLevel = nil :: number?
     },
 
+    OwnershipDebug = {
+        Enabled = false,
+        Connection = nil :: RBXScriptConnection?,
+        Owned = {} :: { [BasePart]: boolean }
+    },
+
     AntiFling = {
         Enabled = false,
         Connection = nil :: RBXScriptConnection?,
@@ -2939,6 +2945,15 @@ local function DestroyAll()
 	end)
 
 	pcall(function()
+		State.OwnershipDebug.Enabled = false
+		if State.OwnershipDebug.Connection then
+			State.OwnershipDebug.Connection:Disconnect()
+			State.OwnershipDebug.Connection = nil
+		end
+		table.clear(State.OwnershipDebug.Owned)
+	end)
+
+	pcall(function()
 		if State.Swim.Enabled then
 			State.Swim.Enabled = false
 			if State.Swim.Connection then
@@ -5510,6 +5525,57 @@ RegisterCommand("thirdperson", {
 		end
 
 		return `Third person {(Target and "on" or "off")}`
+	end,
+})
+
+RegisterCommand("debugownership", {
+	description = "Alert when you lose part ownership",
+	arguments = function()
+		return Centurion.optional(Centurion.args.boolean("value", "on/off"))
+	end,
+	callback = function(Ctx, Value)
+		local Target = if Value == nil then not State.OwnershipDebug.Enabled else Value
+
+		if Target ~= State.OwnershipDebug.Enabled then
+			State.OwnershipDebug.Enabled = Target
+
+			if Target then
+				table.clear(State.OwnershipDebug.Owned)
+				State.OwnershipDebug.Connection = RunService.Heartbeat:Connect(function()
+					local Character = LocalPlayer.Character
+					if not Character then
+						return
+					end
+
+					for _, Part in Character:GetDescendants() do
+						if Part:IsA("BasePart") then
+							local Ok, Owner = pcall(function()
+								return Part:GetNetworkOwner()
+							end)
+							if not Ok then
+								continue
+							end
+
+							if Owner == LocalPlayer then
+								State.OwnershipDebug.Owned[Part] = true
+							elseif State.OwnershipDebug.Owned[Part] then
+								State.OwnershipDebug.Owned[Part] = nil
+								Notify("Network ownership lost", `You no longer own {Part.Name}`, "error")
+								if CenturionUI.Notify then
+									CenturionUI.Notify(`Lost network ownership of {Part.Name}`, false, "Ownership debug")
+								end
+							end
+						end
+					end
+				end)
+			elseif State.OwnershipDebug.Connection then
+				State.OwnershipDebug.Connection:Disconnect()
+				State.OwnershipDebug.Connection = nil
+				table.clear(State.OwnershipDebug.Owned)
+			end
+		end
+
+		return `Ownership debug {(State.OwnershipDebug.Enabled and "on" or "off")}`
 	end,
 })
 
